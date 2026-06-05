@@ -1,4 +1,3 @@
-using GoJapanBE.Constants;
 using GoJapanBE.DTOs;
 using GoJapanBE.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -12,18 +11,41 @@ public class AuthController : ControllerBase
 {
     private readonly IUserService _userService;
     private readonly IJwtTokenService _jwtTokenService;
+    private readonly IRsaService _rsaService;
 
-    public AuthController(IUserService userService, IJwtTokenService jwtTokenService)
+    public AuthController(
+        IUserService userService,
+        IJwtTokenService jwtTokenService,
+        IRsaService rsaService)
     {
         _userService = userService;
         _jwtTokenService = jwtTokenService;
+        _rsaService = rsaService;
+    }
+
+    [HttpGet("public-key")]
+    [AllowAnonymous]
+    public IActionResult GetPublicKey()
+    {
+        return Ok(new { publicKey = _rsaService.GetPublicKeyPem() });
     }
 
     [HttpPost("register")]
     [AllowAnonymous]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request)
     {
-        var (success, error, _) = await _userService.RegisterAsync(request);
+        string plainPassword;
+        try
+        {
+            plainPassword = _rsaService.Decrypt(request.Password);
+        }
+        catch
+        {
+            return BadRequest(new ApiErrorResponse("Không thể giải mã mật khẩu."));
+        }
+
+        var decryptedRequest = request with { Password = plainPassword };
+        var (success, error, _) = await _userService.RegisterAsync(decryptedRequest);
         if (!success)
             return BadRequest(new ApiErrorResponse(error!));
 
@@ -34,7 +56,18 @@ public class AuthController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
     {
-        var (success, error, response) = await _userService.LoginAsync(request);
+        string plainPassword;
+        try
+        {
+            plainPassword = _rsaService.Decrypt(request.Password);
+        }
+        catch
+        {
+            return BadRequest(new ApiErrorResponse("Không thể giải mã mật khẩu."));
+        }
+
+        var decryptedRequest = request with { Password = plainPassword };
+        var (success, error, response) = await _userService.LoginAsync(decryptedRequest);
         if (!success)
             return Unauthorized(new ApiErrorResponse(error!));
 

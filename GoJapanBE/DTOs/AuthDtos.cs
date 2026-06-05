@@ -4,6 +4,8 @@ public record RegisterRequest(string Username, string Password);
 
 public record LoginRequest(string Username, string Password);
 
+public record PublicKeyResponse(string PublicKey);
+
 public record AuthResponse(string Token, string UserId, string Username, string Role);
 
 public record EnrollRequest(string CourseId);
