@@ -118,6 +118,31 @@ public class AdminUserService : IAdminUserService
                     }
                 },
                 { "as", "enrolledCourses" }
+            }),
+            // ── $lookup tiến độ học tập + khóa học để Admin xem chi tiết ──
+            new BsonDocument("$lookup", new BsonDocument
+            {
+                { "from", "LearningProgresses" },
+                { "let", new BsonDocument("userId", new BsonDocument("$toString", "$_id")) },
+                { "pipeline", new BsonArray
+                    {
+                        new BsonDocument("$match", new BsonDocument("$expr",
+                            new BsonDocument("$eq", new BsonArray { "$UserId", "$$userId" }))),
+                        new BsonDocument("$lookup", new BsonDocument
+                        {
+                            { "from", "courses" },
+                            { "localField", "CourseId" },
+                            { "foreignField", "CourseId" },
+                            { "as", "courseInfo" }
+                        }),
+                        new BsonDocument("$unwind", new BsonDocument
+                        {
+                            { "path", "$courseInfo" },
+                            { "preserveNullAndEmptyArrays", true }
+                        })
+                    }
+                },
+                { "as", "courseProgresses" }
             })
         };
 
@@ -144,6 +169,52 @@ public class AdminUserService : IAdminUserService
                 .ToList()
             : [];
 
+        // ── Parse tiến độ học tập từ $lookup LearningProgresses + courses ──
+        var courseProgresses = result.Contains("courseProgresses") && result["courseProgresses"].IsBsonArray
+            ? result["courseProgresses"].AsBsonArray
+                .Select(p =>
+                {
+                    var doc = p.AsBsonDocument;
+                    var courseInfo = doc.Contains("courseInfo") && doc["courseInfo"].IsBsonDocument
+                        ? doc["courseInfo"].AsBsonDocument
+                        : null;
+
+                    var courseTitle = courseInfo?.GetValue("Title", "").AsString ?? string.Empty;
+                    var currentLessonId = doc.Contains("CurrentLessonId") ? doc["CurrentLessonId"].AsString : null;
+                    string? currentLessonTitle = null;
+
+                    if (courseInfo?.Contains("Lessons") == true && courseInfo["Lessons"].IsBsonArray && currentLessonId is not null)
+                    {
+                        currentLessonTitle = courseInfo["Lessons"].AsBsonArray
+                            .Select(l => l.AsBsonDocument)
+                            .FirstOrDefault(l => l.GetValue("LessonId", "").AsString == currentLessonId)?
+                            .GetValue("Title", "").AsString;
+                    }
+
+                    var totalLessons = courseInfo?.Contains("Lessons") == true && courseInfo["Lessons"].IsBsonArray
+                        ? courseInfo["Lessons"].AsBsonArray.Count
+                        : 0;
+
+                    var completedCount = doc.Contains("CompletedLessonIds") && doc["CompletedLessonIds"].IsBsonArray
+                        ? doc["CompletedLessonIds"].AsBsonArray.Count
+                        : 0;
+
+                    return new StudentCourseProgressDto(
+                        doc.GetValue("CourseId", "").AsString,
+                        courseTitle,
+                        currentLessonId,
+                        currentLessonTitle,
+                        doc.GetValue("ProgressPercentage", 0).AsInt32,
+                        totalLessons,
+                        completedCount,
+                        doc.Contains("UpdatedAt") && !doc["UpdatedAt"].IsBsonNull
+                            ? doc["UpdatedAt"].ToUniversalTime()
+                            : null);
+                })
+                .OrderByDescending(p => p.UpdatedAt)
+                .ToList()
+            : [];
+
         return new StudentDetailDto(
             result["_id"].AsObjectId.ToString(),
             result.GetValue("Username", "").AsString,
@@ -160,7 +231,8 @@ public class AdminUserService : IAdminUserService
                 ? result["LastLoginAt"].ToUniversalTime()
                 : null,
             result.GetValue("CreatedAt", DateTime.UtcNow).ToUniversalTime(),
-            enrolledCourses);
+            enrolledCourses,
+            courseProgresses);
     }
 
     public async Task<(bool Success, string? Error)> UpdateStudentAsync(

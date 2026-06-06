@@ -41,7 +41,9 @@ public class CoursesController : ControllerBase
     [AllowAnonymous]
     public async Task<IActionResult> GetCourses()
     {
-        var courses = await _courseService.GetAllCoursesAsync();
+        var userId = User.FindFirst("UserId")?.Value;
+        var role = User.FindFirst("Role")?.Value;
+        var courses = await _courseService.GetAllCoursesAsync(userId, role);
         return Ok(courses);
     }
 
@@ -53,11 +55,24 @@ public class CoursesController : ControllerBase
         if (string.IsNullOrEmpty(userId))
             return Unauthorized(new ApiErrorResponse("Token không hợp lệ."));
 
-        var success = await _userService.EnrollCourseAsync(userId, request.CourseId);
+        var (success, error) = await _userService.EnrollCourseAsync(userId, request.CourseId);
         if (!success)
-            return NotFound(new ApiErrorResponse("Khóa học không tồn tại."));
+            return BadRequest(new ApiErrorResponse(error ?? "Không thể đăng ký khóa học."));
 
         return Ok(new { message = "Đăng ký khóa học thành công." });
+    }
+
+    /// <summary>PATCH /api/courses/{courseId}/visibility — Admin ẩn/hiện khóa học.</summary>
+    [HttpPatch("{courseId}/visibility")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> SetVisibility(string courseId, [FromBody] SetCourseVisibilityRequest request)
+    {
+        var (success, error, response) = await _courseService.SetCourseVisibilityAsync(courseId, request.IsHidden);
+
+        if (!success)
+            return BadRequest(new ApiErrorResponse(error!));
+
+        return Ok(response);
     }
 
     [HttpGet("{courseId}")]

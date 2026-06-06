@@ -57,7 +57,10 @@ public record UpdateCourseRequest(
     string Lecturer,
     string Duration,
     decimal Price,
+    bool IsHidden,
     List<UpdateLessonRequest> Lessons);
+
+public record SetCourseVisibilityRequest(bool IsHidden);
 
 public record UpdateLessonRequest(string? LessonId, string Title, string Content, int Order);
 
@@ -69,6 +72,7 @@ public record CourseResponse(
     string Lecturer,
     string Duration,
     decimal Price,
+    bool IsHidden,
     List<LessonSummaryDto> Lessons);
 
 public record CourseDetailResponse(
@@ -79,6 +83,7 @@ public record CourseDetailResponse(
     string Lecturer,
     string Duration,
     decimal Price,
+    bool IsHidden,
     List<LessonDto> Lessons);
 
 public record ApiErrorResponse(string Message);

@@ -37,7 +37,7 @@ public record EnrolledCourseSummaryDto(
     string Duration,
     decimal Price);
 
-/// <summary>Chi tiết đầy đủ một học viên kèm danh sách khóa học.</summary>
+/// <summary>Chi tiết đầy đủ một học viên kèm danh sách khóa học và tiến độ học tập.</summary>
 public record StudentDetailDto(
     string Id,
     string Username,
@@ -52,7 +52,8 @@ public record StudentDetailDto(
     int LoginCount,
     DateTime? LastLoginAt,
     DateTime CreatedAt,
-    IReadOnlyList<EnrolledCourseSummaryDto> EnrolledCourses);
+    IReadOnlyList<EnrolledCourseSummaryDto> EnrolledCourses,
+    IReadOnlyList<StudentCourseProgressDto> CourseProgresses);
 
 /// <summary>Payload cập nhật thông tin cơ bản học viên.</summary>
 public record UpdateStudentRequest(

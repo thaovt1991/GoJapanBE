@@ -25,5 +25,8 @@ public class Course
 
     public decimal Price { get; set; }
 
+    /// <summary>Ẩn khỏi danh sách công khai — học viên chưa đăng ký không thấy/không đăng ký được.</summary>
+    public bool IsHidden { get; set; }
+
     public List<Lesson> Lessons { get; set; } = [];
 }

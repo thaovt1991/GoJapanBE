@@ -12,7 +12,7 @@ public interface IUserService
     Task<(bool Success, string? Error)> VerifyOtpAsync(VerifyOtpRequest request);
     Task<(bool Success, string? Error, AuthResponse? Response)> LoginAsync(LoginRequest request);
     Task<User?> GetByIdAsync(string userId);
-    Task<bool> EnrollCourseAsync(string userId, string courseId);
+    Task<(bool Success, string? Error)> EnrollCourseAsync(string userId, string courseId);
     Task<List<CourseDetailResponse>> GetEnrolledCoursesAsync(string userId);
     Task RecordLoginAsync(string userId);
     Task SetOnlineStatusAsync(string userId, bool isOnline);
@@ -237,7 +237,7 @@ public class UserService : IUserService
         return await _context.Users.Find(u => u.Id == userId).FirstOrDefaultAsync();
     }
 
-    public async Task<bool> EnrollCourseAsync(string userId, string courseId)
+    public async Task<(bool Success, string? Error)> EnrollCourseAsync(string userId, string courseId)
     {
         // courseId ở đây là mã CourseId do Admin nhập, không phải MongoDB _id
         var course = await _context.Courses
@@ -245,14 +245,19 @@ public class UserService : IUserService
             .FirstOrDefaultAsync();
 
         if (course is null)
-            return false;
+            return (false, "Khóa học không tồn tại.");
+
+        if (course.IsHidden)
+            return (false, "Khóa học này hiện không mở đăng ký.");
 
         // ── $addToSet: đẩy mã CourseId vào mảng EnrolledCourseIds (không trùng lặp) ──
         var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
         var update = Builders<User>.Update.AddToSet(u => u.EnrolledCourseIds, course.CourseId);
         var result = await _context.Users.UpdateOneAsync(filter, update);
 
-        return result.IsAcknowledged;
+        return result.IsAcknowledged
+            ? (true, null)
+            : (false, "Không thể đăng ký khóa học.");
     }
 
     public async Task<List<CourseDetailResponse>> GetEnrolledCoursesAsync(string userId)
@@ -302,6 +307,7 @@ public class UserService : IUserService
             course.Lecturer,
             course.Duration,
             course.Price,
+            course.IsHidden,
             course.Lessons
                 .OrderBy(l => l.Order)
                 .Select(l => new LessonDto(l.LessonId, l.Title, l.Content, l.Order))

@@ -8,10 +8,12 @@ namespace GoJapanBE.Services;
 public interface ICourseService
 {
     Task<(bool Success, string? Error, CourseDetailResponse? Response)> CreateCourseAsync(CreateCourseRequest request);
-    Task<List<CourseResponse>> GetAllCoursesAsync();
+    Task<List<CourseResponse>> GetAllCoursesAsync(string? userId, string? role);
     Task<CourseDetailResponse?> GetCourseDetailAsync(string courseId);
     Task<(bool Success, string? Error, CourseDetailResponse? Response)> UpdateCourseAsync(
         string courseId, UpdateCourseRequest request);
+    Task<(bool Success, string? Error, CourseDetailResponse? Response)> SetCourseVisibilityAsync(
+        string courseId, bool isHidden);
     Task<List<LessonDto>?> GetLessonsWithContentAsync(string courseId, string userId, string role);
 }
 
@@ -63,9 +65,43 @@ public class CourseService : ICourseService
         return (true, null, MapToDetailResponse(course));
     }
 
-    public async Task<List<CourseResponse>> GetAllCoursesAsync()
+    public async Task<List<CourseResponse>> GetAllCoursesAsync(string? userId, string? role)
     {
-        var courses = await _context.Courses.Find(_ => true).ToListAsync();
+        FilterDefinition<Course> filter;
+
+        // ── Admin thấy tất cả (kể cả khóa đã ẩn) ──
+        if (role == Roles.Admin)
+        {
+            filter = Builders<Course>.Filter.Empty;
+        }
+        else
+        {
+            // ── Công khai: chỉ khóa chưa ẩn; học viên vẫn thấy khóa đã ẩn nếu đã đăng ký trước ──
+            var visibleFilter = Builders<Course>.Filter.Eq(c => c.IsHidden, false);
+
+            if (role == Roles.Student && !string.IsNullOrEmpty(userId))
+            {
+                var user = await _context.Users.Find(u => u.Id == userId).FirstOrDefaultAsync();
+                var enrolledIds = user?.EnrolledCourseIds ?? [];
+
+                if (enrolledIds.Count > 0)
+                {
+                    filter = Builders<Course>.Filter.Or(
+                        visibleFilter,
+                        Builders<Course>.Filter.In(c => c.CourseId, enrolledIds));
+                }
+                else
+                {
+                    filter = visibleFilter;
+                }
+            }
+            else
+            {
+                filter = visibleFilter;
+            }
+        }
+
+        var courses = await _context.Courses.Find(filter).ToListAsync();
         return courses.Select(MapToSummaryResponse).ToList();
     }
 
@@ -126,6 +162,7 @@ public class CourseService : ICourseService
             .Set(c => c.Lecturer, request.Lecturer.Trim())
             .Set(c => c.Duration, request.Duration.Trim())
             .Set(c => c.Price, request.Price)
+            .Set(c => c.IsHidden, request.IsHidden)
             .Set(c => c.Lessons, updatedLessons);
 
         await _context.Courses.UpdateOneAsync(filter, update);
@@ -135,8 +172,31 @@ public class CourseService : ICourseService
         course.Lecturer = request.Lecturer.Trim();
         course.Duration = request.Duration.Trim();
         course.Price = request.Price;
+        course.IsHidden = request.IsHidden;
         course.Lessons = updatedLessons;
 
+        return (true, null, MapToDetailResponse(course));
+    }
+
+    public async Task<(bool Success, string? Error, CourseDetailResponse? Response)> SetCourseVisibilityAsync(
+        string courseId,
+        bool isHidden)
+    {
+        if (string.IsNullOrWhiteSpace(courseId))
+            return (false, "Mã khóa học không hợp lệ.", null);
+
+        var course = await _context.Courses
+            .Find(c => c.CourseId == courseId.Trim())
+            .FirstOrDefaultAsync();
+
+        if (course is null)
+            return (false, "Không tìm thấy khóa học.", null);
+
+        var filter = Builders<Course>.Filter.Eq(c => c.CourseId, courseId.Trim());
+        await _context.Courses.UpdateOneAsync(filter,
+            Builders<Course>.Update.Set(c => c.IsHidden, isHidden));
+
+        course.IsHidden = isHidden;
         return (true, null, MapToDetailResponse(course));
     }
 
@@ -174,6 +234,7 @@ public class CourseService : ICourseService
             course.Lecturer,
             course.Duration,
             course.Price,
+            course.IsHidden,
             course.Lessons
                 .OrderBy(l => l.Order)
                 .Select(l => new LessonSummaryDto(l.LessonId, l.Title, l.Order))
@@ -188,6 +249,7 @@ public class CourseService : ICourseService
             course.Lecturer,
             course.Duration,
             course.Price,
+            course.IsHidden,
             course.Lessons
                 .OrderBy(l => l.Order)
                 .Select(l => new LessonDto(l.LessonId, l.Title, l.Content, l.Order))
