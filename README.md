@@ -31,9 +31,6 @@ Swagger UI: http://localhost:5000/swagger
 
 ## Tài khoản Admin mặc định
 
-| Username | Password  | Role  |
-|----------|-----------|-------|
-| admin    | Admin@123 | Admin |
 
 ## API Endpoints
 
