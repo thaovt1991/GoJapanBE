@@ -23,7 +23,13 @@ public static class DataSeeder
         {
             Username = "admin",
             PasswordHash = BCrypt.Net.BCrypt.HashPassword("Admin@123"),
+            FullName = "Quản trị viên",
+            DateOfBirth = new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc),
+            Gender = "Khác",
             Role = Roles.Admin,
+            IsVerified = true,  // Admin không cần OTP
+            LoginCount = 0,
+            IsOnline = false,
             CreatedAt = DateTime.UtcNow
         };
 

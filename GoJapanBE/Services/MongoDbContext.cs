@@ -8,6 +8,7 @@ public interface IMongoDbContext
 {
     IMongoCollection<User> Users { get; }
     IMongoCollection<Course> Courses { get; }
+    IMongoCollection<ChatMessage> ChatMessages { get; }
 }
 
 public class MongoDbContext : IMongoDbContext
@@ -18,8 +19,17 @@ public class MongoDbContext : IMongoDbContext
         var database = client.GetDatabase(settings.DatabaseName);
         Users = database.GetCollection<User>("users");
         Courses = database.GetCollection<Course>("courses");
+        ChatMessages = database.GetCollection<ChatMessage>("ChatMessages");
+
+        // ── Unique index trên CourseId — đảm bảo mã khóa học Admin nhập không trùng ──
+        var courseIdIndex = new CreateIndexModel<Course>(
+            Builders<Course>.IndexKeys.Ascending(c => c.CourseId),
+            new CreateIndexOptions { Unique = true, Sparse = true });
+
+        Courses.Indexes.CreateOne(courseIdIndex);
     }
 
     public IMongoCollection<User> Users { get; }
     public IMongoCollection<Course> Courses { get; }
+    public IMongoCollection<ChatMessage> ChatMessages { get; }
 }

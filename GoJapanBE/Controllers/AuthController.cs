@@ -30,10 +30,15 @@ public class AuthController : ControllerBase
         return Ok(new { publicKey = _rsaService.GetPublicKeyPem() });
     }
 
+    /// <summary>
+    /// Đăng ký tài khoản mới + gửi OTP qua Email hoặc SMS.
+    /// User được lưu với IsVerified=false, cần gọi verify-otp trước khi login.
+    /// </summary>
     [HttpPost("register")]
     [AllowAnonymous]
     public async Task<IActionResult> Register([FromBody] RegisterRequest request)
     {
+        // Giải mã mật khẩu RSA từ Frontend trước khi xử lý
         string plainPassword;
         try
         {
@@ -45,13 +50,32 @@ public class AuthController : ControllerBase
         }
 
         var decryptedRequest = request with { Password = plainPassword };
-        var (success, error, _) = await _userService.RegisterAsync(decryptedRequest);
+        var (success, error, response) = await _userService.RegisterAsync(decryptedRequest);
+
         if (!success)
             return BadRequest(new ApiErrorResponse(error!));
 
-        return Ok(new { message = "Đăng ký thành công. Vui lòng đăng nhập." });
+        return Ok(response);
     }
 
+    /// <summary>
+    /// Xác thực OTP sau đăng ký. Kích hoạt tài khoản (IsVerified=true).
+    /// </summary>
+    [HttpPost("verify-otp")]
+    [AllowAnonymous]
+    public async Task<IActionResult> VerifyOtp([FromBody] VerifyOtpRequest request)
+    {
+        var (success, error) = await _userService.VerifyOtpAsync(request);
+
+        if (!success)
+            return BadRequest(new ApiErrorResponse(error!));
+
+        return Ok(new { message = "Xác thực OTP thành công! Bạn có thể đăng nhập ngay." });
+    }
+
+    /// <summary>
+    /// Đăng nhập — chỉ thành công khi IsVerified == true.
+    /// </summary>
     [HttpPost("login")]
     [AllowAnonymous]
     public async Task<IActionResult> Login([FromBody] LoginRequest request)
@@ -68,6 +92,7 @@ public class AuthController : ControllerBase
 
         var decryptedRequest = request with { Password = plainPassword };
         var (success, error, response) = await _userService.LoginAsync(decryptedRequest);
+
         if (!success)
             return Unauthorized(new ApiErrorResponse(error!));
 

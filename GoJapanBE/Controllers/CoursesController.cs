@@ -24,8 +24,12 @@ public class CoursesController : ControllerBase
     [Authorize(Roles = Roles.Admin)]
     public async Task<IActionResult> CreateCourse([FromBody] CreateCourseRequest request)
     {
-        var course = await _courseService.CreateCourseAsync(request);
-        return CreatedAtAction(nameof(GetLessons), new { courseId = course.Id }, course);
+        var (success, error, response) = await _courseService.CreateCourseAsync(request);
+
+        if (!success)
+            return BadRequest(new ApiErrorResponse(error!));
+
+        return CreatedAtAction(nameof(GetLessons), new { courseId = response!.CourseId }, response);
     }
 
     [HttpGet]
@@ -49,6 +53,29 @@ public class CoursesController : ControllerBase
             return NotFound(new ApiErrorResponse("Khóa học không tồn tại."));
 
         return Ok(new { message = "Đăng ký khóa học thành công." });
+    }
+
+    [HttpGet("{courseId}")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> GetCourseDetail(string courseId)
+    {
+        var course = await _courseService.GetCourseDetailAsync(courseId);
+        if (course is null)
+            return NotFound(new ApiErrorResponse("Không tìm thấy khóa học."));
+
+        return Ok(course);
+    }
+
+    [HttpPut("{courseId}")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> UpdateCourse(string courseId, [FromBody] UpdateCourseRequest request)
+    {
+        var (success, error, response) = await _courseService.UpdateCourseAsync(courseId, request);
+
+        if (!success)
+            return BadRequest(new ApiErrorResponse(error!));
+
+        return Ok(response);
     }
 
     [HttpGet("{courseId}/lessons")]

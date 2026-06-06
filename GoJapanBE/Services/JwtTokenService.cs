@@ -25,6 +25,7 @@ public class JwtTokenService : IJwtTokenService
     {
         var claims = new[]
         {
+            new Claim(ClaimTypes.NameIdentifier, user.Id),
             new Claim("UserId", user.Id),
             new Claim("Username", user.Username),
             new Claim("Role", user.Role)

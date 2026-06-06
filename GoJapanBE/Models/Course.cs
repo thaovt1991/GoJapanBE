@@ -9,6 +9,12 @@ public class Course
     [BsonRepresentation(BsonType.ObjectId)]
     public string Id { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Mã khóa học do Admin nhập — duy nhất trong hệ thống.
+    /// Học viên đăng ký lưu mã này vào EnrolledCourseIds (không dùng MongoDB _id).
+    /// </summary>
+    public string CourseId { get; set; } = string.Empty;
+
     public string Title { get; set; } = string.Empty;
 
     public string Description { get; set; } = string.Empty;

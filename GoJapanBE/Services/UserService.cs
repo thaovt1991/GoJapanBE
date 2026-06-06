@@ -8,27 +8,58 @@ namespace GoJapanBE.Services;
 
 public interface IUserService
 {
-    Task<(bool Success, string? Error, AuthResponse? Response)> RegisterAsync(RegisterRequest request);
+    Task<(bool Success, string? Error, RegisterResponse? Response)> RegisterAsync(RegisterRequest request);
+    Task<(bool Success, string? Error)> VerifyOtpAsync(VerifyOtpRequest request);
     Task<(bool Success, string? Error, AuthResponse? Response)> LoginAsync(LoginRequest request);
     Task<User?> GetByIdAsync(string userId);
     Task<bool> EnrollCourseAsync(string userId, string courseId);
     Task<List<CourseDetailResponse>> GetEnrolledCoursesAsync(string userId);
+    Task RecordLoginAsync(string userId);
+    Task SetOnlineStatusAsync(string userId, bool isOnline);
+    Task UpdateCurrentCourseIdAsync(string userId, string courseId);
+    Task<UserProfileDto?> GetProfileAsync(string userId);
 }
 
 public class UserService : IUserService
 {
     private readonly IMongoDbContext _context;
+    private readonly IOtpService _otpService;
 
-    public UserService(IMongoDbContext context)
+    // Thời gian OTP có hiệu lực (5 phút theo yêu cầu)
+    private static readonly TimeSpan OtpLifetime = TimeSpan.FromMinutes(5);
+
+    public UserService(IMongoDbContext context, IOtpService otpService)
     {
         _context = context;
+        _otpService = otpService;
     }
 
-    public async Task<(bool Success, string? Error, AuthResponse? Response)> RegisterAsync(RegisterRequest request)
+    public async Task<(bool Success, string? Error, RegisterResponse? Response)> RegisterAsync(RegisterRequest request)
     {
+        // ── Bước 1: Validate dữ liệu đầu vào ──
         if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
             return (false, "Username và mật khẩu không được để trống.", null);
 
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            return (false, "Họ và tên không được để trống.", null);
+
+        if (request.DateOfBirth == default)
+            return (false, "Ngày sinh không hợp lệ.", null);
+
+        // Kiểm tra phương thức xác thực OTP hợp lệ
+        if (request.VerificationMethod != VerificationMethods.Email &&
+            request.VerificationMethod != VerificationMethods.Phone)
+            return (false, "Phương thức xác thực không hợp lệ.", null);
+
+        if (request.VerificationMethod == VerificationMethods.Email &&
+            string.IsNullOrWhiteSpace(request.Email))
+            return (false, "Email bắt buộc khi chọn xác thực qua Email.", null);
+
+        if (request.VerificationMethod == VerificationMethods.Phone &&
+            string.IsNullOrWhiteSpace(request.PhoneNumber))
+            return (false, "Số điện thoại bắt buộc khi chọn xác thực qua SMS.", null);
+
+        // ── Bước 2: Kiểm tra trùng username ──
         var existing = await _context.Users
             .Find(u => u.Username == request.Username)
             .FirstOrDefaultAsync();
@@ -36,17 +67,91 @@ public class UserService : IUserService
         if (existing is not null)
             return (false, "Username đã tồn tại.", null);
 
+        // ── Bước 3: Sinh OTP và tính thời gian hết hạn ──
+        // TEMP: Tạm bỏ qua OTP — bật lại khi cần xác thực
+        // DateTime.UtcNow: luôn dùng UTC khi lưu DB để tránh lệch múi giờ
+        // var otp = _otpService.GenerateOtp();
+        // var expiryTime = DateTime.UtcNow.Add(OtpLifetime);
+
+        // ── Bước 4: Tạo document User và insert vào MongoDB ──
         var user = new User
         {
             Username = request.Username.Trim(),
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(request.Password),
+            FullName = request.FullName.Trim(),
+            DateOfBirth = request.DateOfBirth.ToUniversalTime(),
+            Gender = request.Gender.Trim(),
+            Email = request.Email?.Trim() ?? string.Empty,
+            PhoneNumber = request.PhoneNumber?.Trim() ?? string.Empty,
+            // TEMP: Tạm bỏ qua OTP — đăng ký xong được login ngay
+            IsVerified = true,
+            // IsVerified = false,           // Chưa xác thực → chưa được login
+            // VerificationOtp = otp,        // Lưu OTP tạm vào DB (cache OTP)
+            // OtpExpiryTime = expiryTime,   // BSON Date lưu dạng ISODate trong MongoDB
             Role = Roles.Student,
+            LoginCount = 0,
+            IsOnline = false,
             CreatedAt = DateTime.UtcNow
         };
 
         await _context.Users.InsertOneAsync(user);
 
-        return (true, null, null);
+        // ── Bước 5: Gửi OTP qua kênh đã chọn (bất đồng bộ, không chặn response) ──
+        // TEMP: Tạm bỏ qua OTP — bật lại khi cần xác thực
+        // if (request.VerificationMethod == VerificationMethods.Email)
+        //     await _otpService.SendEmailOtpAsync(user.Email, otp);
+        // else
+        //     await _otpService.SendSmsOtpAsync(user.PhoneNumber, otp);
+
+        var response = new RegisterResponse(
+            // TEMP: Tạm bỏ qua OTP — bật lại message cũ khi cần xác thực
+            "Đăng ký thành công. Bạn có thể đăng nhập ngay.",
+            RequiresOtpVerification: false,
+            // "Đăng ký thành công. Vui lòng nhập mã OTP để kích hoạt tài khoản.",
+            // RequiresOtpVerification: true,
+            Username: user.Username);
+
+        return (true, null, response);
+    }
+
+    public async Task<(bool Success, string? Error)> VerifyOtpAsync(VerifyOtpRequest request)
+    {
+        // ── Bước 1: Tìm user theo username trong collection "users" ──
+        var user = await _context.Users
+            .Find(u => u.Username == request.Username)
+            .FirstOrDefaultAsync();
+
+        if (user is null)
+            return (false, "Không tìm thấy tài khoản.");
+
+        // Đã verify rồi thì không cần verify lại
+        if (user.IsVerified)
+            return (false, "Tài khoản đã được xác thực trước đó.");
+
+        // ── Bước 2: Kiểm tra OTP còn tồn tại trong DB không ──
+        if (string.IsNullOrEmpty(user.VerificationOtp))
+            return (false, "Không có mã OTP hợp lệ. Vui lòng đăng ký lại.");
+
+        // ── Bước 3: Kiểm tra thời gian hết hạn ──
+        // So sánh DateTime UTC: nếu UtcNow > OtpExpiryTime → OTP đã hết hạn
+        if (user.OtpExpiryTime is null || DateTime.UtcNow > user.OtpExpiryTime.Value)
+            return (false, "Mã OTP đã hết hạn. Vui lòng đăng ký lại để nhận mã mới.");
+
+        // ── Bước 4: Đối chiếu mã OTP (so sánh chuỗi, không phân biệt khoảng trắng) ──
+        if (user.VerificationOtp != request.OtpCode.Trim())
+            return (false, "Mã OTP không đúng.");
+
+        // ── Bước 5: Cập nhật trạng thái verified và XÓA OTP khỏi DB ──
+        // Xóa OTP ngay sau khi dùng để tránh tái sử dụng (one-time password)
+        var filter = Builders<User>.Filter.Eq(u => u.Id, user.Id);
+        var update = Builders<User>.Update
+            .Set(u => u.IsVerified, true)
+            .Set(u => u.VerificationOtp, string.Empty)  // Xóa OTP
+            .Unset(u => u.OtpExpiryTime);               // Xóa field hết hạn
+
+        await _context.Users.UpdateOneAsync(filter, update);
+
+        return (true, null);
     }
 
     public async Task<(bool Success, string? Error, AuthResponse? Response)> LoginAsync(LoginRequest request)
@@ -58,7 +163,73 @@ public class UserService : IUserService
         if (user is null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
             return (false, "Username hoặc mật khẩu không đúng.", null);
 
+        // Chặn đăng nhập nếu Admin đã khóa tài khoản
+        if (user.IsLocked)
+            return (false, "Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.", null);
+
+        // Chặn login nếu chưa xác thực OTP
+        // User cũ trong DB (không có field IsVerified) sẽ mặc định false → cần verify
+        // Admin được seed với IsVerified = true
+        // TEMP: Tạm bỏ qua OTP — bật lại khi cần xác thực
+        // if (!user.IsVerified)
+        //     return (false, "Tài khoản chưa được xác thực OTP. Vui lòng hoàn tất xác thực trước khi đăng nhập.", null);
+
+        await RecordLoginAsync(user.Id);
+
         return (true, null, new AuthResponse(string.Empty, user.Id, user.Username, user.Role));
+    }
+
+    public async Task RecordLoginAsync(string userId)
+    {
+        var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
+        var update = Builders<User>.Update
+            .Inc(u => u.LoginCount, 1)
+            .Set(u => u.LastLoginAt, DateTime.UtcNow)
+            .Set(u => u.IsOnline, true);
+
+        await _context.Users.UpdateOneAsync(filter, update);
+    }
+
+    public async Task SetOnlineStatusAsync(string userId, bool isOnline)
+    {
+        var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
+        var update = Builders<User>.Update.Set(u => u.IsOnline, isOnline);
+        await _context.Users.UpdateOneAsync(filter, update);
+    }
+
+    public async Task UpdateCurrentCourseIdAsync(string userId, string courseId)
+    {
+        var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
+        var update = Builders<User>.Update.Set(u => u.CurrentCourseId, courseId);
+        await _context.Users.UpdateOneAsync(filter, update);
+    }
+
+    public async Task<UserProfileDto?> GetProfileAsync(string userId)
+    {
+        var user = await GetByIdAsync(userId);
+        if (user is null) return null;
+
+        string? courseTitle = null;
+        if (!string.IsNullOrEmpty(user.CurrentCourseId))
+        {
+            // CurrentCourseId lưu mã CourseId do Admin nhập
+            var course = await _context.Courses
+                .Find(c => c.CourseId == user.CurrentCourseId)
+                .FirstOrDefaultAsync();
+            courseTitle = course?.Title;
+        }
+
+        return new UserProfileDto(
+            user.Id,
+            user.Username,
+            user.FullName,
+            user.DateOfBirth,
+            user.Gender,
+            user.LoginCount,
+            user.LastLoginAt,
+            user.IsOnline,
+            user.CurrentCourseId,
+            courseTitle);
     }
 
     public async Task<User?> GetByIdAsync(string userId)
@@ -68,15 +239,17 @@ public class UserService : IUserService
 
     public async Task<bool> EnrollCourseAsync(string userId, string courseId)
     {
-        var courseExists = await _context.Courses
-            .Find(c => c.Id == courseId)
-            .AnyAsync();
+        // courseId ở đây là mã CourseId do Admin nhập, không phải MongoDB _id
+        var course = await _context.Courses
+            .Find(c => c.CourseId == courseId)
+            .FirstOrDefaultAsync();
 
-        if (!courseExists)
+        if (course is null)
             return false;
 
+        // ── $addToSet: đẩy mã CourseId vào mảng EnrolledCourseIds (không trùng lặp) ──
         var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
-        var update = Builders<User>.Update.AddToSet(u => u.EnrolledCourseIds, courseId);
+        var update = Builders<User>.Update.AddToSet(u => u.EnrolledCourseIds, course.CourseId);
         var result = await _context.Users.UpdateOneAsync(filter, update);
 
         return result.IsAcknowledged;
@@ -84,6 +257,8 @@ public class UserService : IUserService
 
     public async Task<List<CourseDetailResponse>> GetEnrolledCoursesAsync(string userId)
     {
+        // ── Aggregation: $lookup khóa học theo mảng EnrolledCourseIds (lưu mã CourseId) ──
+        // So khớp trường CourseId trong collection courses với phần tử trong mảng
         var pipeline = new[]
         {
             new BsonDocument("$match", new BsonDocument("_id", new ObjectId(userId))),
@@ -96,7 +271,7 @@ public class UserService : IUserService
                         new BsonDocument("$match", new BsonDocument("$expr",
                             new BsonDocument("$in", new BsonArray
                             {
-                                new BsonDocument("$toString", "$_id"),
+                                "$CourseId",
                                 "$$courseIds"
                             })))
                     }
@@ -120,6 +295,7 @@ public class UserService : IUserService
 
     private static CourseDetailResponse MapToDetailResponse(Course course) =>
         new(
+            course.CourseId,
             course.Id,
             course.Title,
             course.Description,
