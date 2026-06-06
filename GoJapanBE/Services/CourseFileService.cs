@@ -1,0 +1,414 @@
+using CloudinaryDotNet;
+using CloudinaryDotNet.Actions;
+using GoJapanBE.Constants;
+using GoJapanBE.Configuration;
+using GoJapanBE.DTOs;
+using GoJapanBE.Models;
+using MongoDB.Driver;
+
+namespace GoJapanBE.Services;
+
+public interface ICourseFileService
+{
+    Task<List<CourseFileDto>> GetFilesByCourseAsync(string courseId);
+    Task<CourseFileDto?> GetFileByIdAsync(string courseId, string fileId);
+    Task<(bool Success, string? Error, CourseFileDto? File)> UploadAsync(
+        string courseId, IFormFile file, string uploadedBy);
+    Task<(bool Success, string? Error, CourseFileDto? File)> ToggleShareAsync(
+        string courseId, string fileId, bool enable);
+    Task<(bool Success, string? Error)> DeleteAsync(string courseId, string fileId);
+    Task<SharedFileResponse?> GetSharedFileAsync(string shareToken);
+    Task<(Stream? Stream, string ContentType, string FileName)?> OpenFileStreamAsync(string courseId, string fileId);
+    Task<(Stream? Stream, string ContentType, string FileName)?> OpenSharedFileStreamAsync(string shareToken);
+    Task<(bool Success, string? Error, List<StudentCourseFileDto> Files)> GetSharedFilesForStudentAsync(
+        string courseId, string userId);
+    Task<(Stream? Stream, string ContentType, string FileName)?> OpenStudentSharedFileStreamAsync(
+        string courseId, string fileId, string userId);
+}
+
+public class CourseFileService : ICourseFileService
+{
+    private readonly IMongoDbContext _context;
+    private readonly Cloudinary _cloudinary;
+    private readonly CloudinarySettings _cloudinarySettings;
+    private readonly AppSettings _appSettings;
+    private readonly IHttpClientFactory _httpClientFactory;
+
+    private static readonly HashSet<string> ImageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"];
+    private static readonly HashSet<string> VideoExtensions = [".mp4", ".mov", ".avi", ".webm", ".mkv"];
+
+    public CourseFileService(
+        IMongoDbContext context,
+        Cloudinary cloudinary,
+        CloudinarySettings cloudinarySettings,
+        AppSettings appSettings,
+        IHttpClientFactory httpClientFactory)
+    {
+        _context = context;
+        _cloudinary = cloudinary;
+        _cloudinarySettings = cloudinarySettings;
+        _appSettings = appSettings;
+        _httpClientFactory = httpClientFactory;
+    }
+
+    public async Task<List<CourseFileDto>> GetFilesByCourseAsync(string courseId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId))
+            return [];
+
+        // ── Lấy danh sách file metadata từ MongoDB theo folder khóa học ──
+        var files = await _context.CourseFiles
+            .Find(f => f.CourseId == courseId.Trim())
+            .SortByDescending(f => f.UploadedAt)
+            .ToListAsync();
+
+        return files.Select(MapToDto).ToList();
+    }
+
+    public async Task<CourseFileDto?> GetFileByIdAsync(string courseId, string fileId)
+    {
+        var file = await FindFileAsync(courseId, fileId);
+        return file is null ? null : MapToDto(file);
+    }
+
+    public async Task<(bool Success, string? Error, CourseFileDto? File)> UploadAsync(
+        string courseId,
+        IFormFile file,
+        string uploadedBy)
+    {
+        if (string.IsNullOrWhiteSpace(courseId))
+            return (false, "Mã khóa học không hợp lệ.", null);
+
+        if (file is null || file.Length == 0)
+            return (false, "File không hợp lệ hoặc rỗng.", null);
+
+        // ── Kiểm tra khóa học tồn tại ──
+        var courseExists = await _context.Courses
+            .Find(c => c.CourseId == courseId.Trim())
+            .AnyAsync();
+
+        if (!courseExists)
+            return (false, "Khóa học không tồn tại.", null);
+
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        var resourceType = GetResourceType(ext);
+        var folder = GetCloudinaryFolder(courseId.Trim());
+        // PublicId chỉ cần guid + extension — folder đã chứa courseId
+        var publicId = $"{Guid.NewGuid():N}{ext}";
+
+        await using var stream = file.OpenReadStream();
+
+        // ── Upload lên Cloudinary vào folder courses/{courseId} ──
+        var uploadResult = await UploadToCloudinaryAsync(stream, file.FileName, folder, publicId, resourceType);
+
+        if (uploadResult.Error is not null)
+            return (false, $"Upload Cloudinary thất bại: {uploadResult.Error.Message}", null);
+
+        var courseFile = new CourseFile
+        {
+            CourseId = courseId.Trim(),
+            FileName = file.FileName,
+            CloudinaryPublicId = uploadResult.PublicId,
+            ResourceType = resourceType,
+            FileUrl = EnsureFileExtension(uploadResult.SecureUrl.ToString(), file.FileName),
+            ContentType = file.ContentType,
+            FileSizeBytes = file.Length,
+            IsShared = false,
+            UploadedAt = DateTime.UtcNow,
+            UploadedBy = uploadedBy
+        };
+
+        await _context.CourseFiles.InsertOneAsync(courseFile);
+        return (true, null, MapToDto(courseFile));
+    }
+
+    public async Task<(bool Success, string? Error, CourseFileDto? File)> ToggleShareAsync(
+        string courseId,
+        string fileId,
+        bool enable)
+    {
+        var file = await FindFileAsync(courseId, fileId);
+        if (file is null)
+            return (false, "Không tìm thấy file.", null);
+
+        var filter = Builders<CourseFile>.Filter.Eq(f => f.Id, file.Id);
+        UpdateDefinition<CourseFile> update;
+
+        if (enable)
+        {
+            // ── Bật chia sẻ: sinh ShareToken nếu chưa có ──
+            var token = string.IsNullOrEmpty(file.ShareToken)
+                ? Guid.NewGuid().ToString("N")
+                : file.ShareToken;
+
+            update = Builders<CourseFile>.Update
+                .Set(f => f.IsShared, true)
+                .Set(f => f.ShareToken, token);
+
+            file.IsShared = true;
+            file.ShareToken = token;
+        }
+        else
+        {
+            update = Builders<CourseFile>.Update.Set(f => f.IsShared, false);
+            file.IsShared = false;
+        }
+
+        await _context.CourseFiles.UpdateOneAsync(filter, update);
+        return (true, null, MapToDto(file));
+    }
+
+    public async Task<(bool Success, string? Error)> DeleteAsync(string courseId, string fileId)
+    {
+        var file = await FindFileAsync(courseId, fileId);
+        if (file is null)
+            return (false, "Không tìm thấy file.");
+
+        // ── Xóa file trên Cloudinary theo PublicId và ResourceType ──
+        var deleteParams = new DeletionParams(file.CloudinaryPublicId)
+        {
+            ResourceType = ParseResourceType(file.ResourceType)
+        };
+
+        var deleteResult = await _cloudinary.DestroyAsync(deleteParams);
+        if (deleteResult.Result != "ok" && deleteResult.Result != "not found")
+            return (false, $"Xóa file trên Cloudinary thất bại: {deleteResult.Error?.Message}");
+
+        // ── Xóa metadata trong MongoDB ──
+        await _context.CourseFiles.DeleteOneAsync(f => f.Id == file.Id);
+        return (true, null);
+    }
+
+    public async Task<SharedFileResponse?> GetSharedFileAsync(string shareToken)
+    {
+        if (string.IsNullOrWhiteSpace(shareToken))
+            return null;
+
+        var file = await _context.CourseFiles
+            .Find(f => f.ShareToken == shareToken && f.IsShared)
+            .FirstOrDefaultAsync();
+
+        if (file is null)
+            return null;
+
+        return new SharedFileResponse(
+            file.FileName,
+            file.FileUrl,
+            BuildSharedViewUrl(file.ShareToken!),
+            file.ResourceType,
+            file.ContentType,
+            file.FileSizeBytes,
+            file.CourseId);
+    }
+
+    public async Task<(Stream? Stream, string ContentType, string FileName)?> OpenFileStreamAsync(
+        string courseId,
+        string fileId)
+    {
+        var file = await FindFileAsync(courseId, fileId);
+        if (file is null) return null;
+        return await FetchCloudinaryStreamAsync(file);
+    }
+
+    public async Task<(Stream? Stream, string ContentType, string FileName)?> OpenSharedFileStreamAsync(
+        string shareToken)
+    {
+        if (string.IsNullOrWhiteSpace(shareToken))
+            return null;
+
+        var file = await _context.CourseFiles
+            .Find(f => f.ShareToken == shareToken && f.IsShared)
+            .FirstOrDefaultAsync();
+
+        if (file is null) return null;
+        return await FetchCloudinaryStreamAsync(file);
+    }
+
+    public async Task<(bool Success, string? Error, List<StudentCourseFileDto> Files)> GetSharedFilesForStudentAsync(
+        string courseId,
+        string userId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId))
+            return (false, "Mã khóa học không hợp lệ.", []);
+
+        // ── Chỉ học viên đã đăng ký khóa học mới được xem danh sách file share ──
+        if (!await IsStudentEnrolledAsync(userId, courseId))
+            return (false, "Bạn chưa đăng ký khóa học này.", []);
+
+        var files = await _context.CourseFiles
+            .Find(f => f.CourseId == courseId.Trim() && f.IsShared)
+            .SortByDescending(f => f.UploadedAt)
+            .ToListAsync();
+
+        return (true, null, files.Select(MapToStudentDto).ToList());
+    }
+
+    public async Task<(Stream? Stream, string ContentType, string FileName)?> OpenStudentSharedFileStreamAsync(
+        string courseId,
+        string fileId,
+        string userId)
+    {
+        if (!await IsStudentEnrolledAsync(userId, courseId))
+            return null;
+
+        // ── Chỉ file đã bật IsShared mới được học viên truy cập ──
+        var file = await _context.CourseFiles
+            .Find(f => f.Id == fileId && f.CourseId == courseId.Trim() && f.IsShared)
+            .FirstOrDefaultAsync();
+
+        if (file is null) return null;
+        return await FetchCloudinaryStreamAsync(file);
+    }
+
+    /// <summary>Kiểm tra học viên đã đăng ký khóa học (CourseId nằm trong EnrolledCourseIds).</summary>
+    private async Task<bool> IsStudentEnrolledAsync(string userId, string courseId)
+    {
+        var user = await _context.Users.Find(u => u.Id == userId).FirstOrDefaultAsync();
+        if (user is null || user.Role != Roles.Student)
+            return false;
+
+        return user.EnrolledCourseIds.Contains(courseId.Trim());
+    }
+
+    private static StudentCourseFileDto MapToStudentDto(CourseFile file) =>
+        new(
+            file.Id,
+            file.CourseId,
+            file.FileName,
+            file.ResourceType,
+            file.ContentType,
+            file.FileSizeBytes,
+            file.UploadedAt);
+
+    /// <summary>Tải file từ Cloudinary và trả stream với Content-Disposition inline.</summary>
+    private async Task<(Stream? Stream, string ContentType, string FileName)?> FetchCloudinaryStreamAsync(
+        CourseFile file)
+    {
+        var url = EnsureFileExtension(file.FileUrl, file.FileName);
+        var client = _httpClientFactory.CreateClient();
+
+        try
+        {
+            var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            var stream = await response.Content.ReadAsStreamAsync();
+            var contentType = !string.IsNullOrWhiteSpace(file.ContentType)
+                ? file.ContentType
+                : response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
+
+            return (stream, contentType, file.FileName);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Đảm bảo URL Cloudinary raw có đuôi file (.pdf, .docx...) để trình duyệt xem inline.</summary>
+    private static string EnsureFileExtension(string url, string fileName)
+    {
+        var ext = Path.GetExtension(fileName);
+        if (string.IsNullOrEmpty(ext))
+            return url;
+
+        var uri = url.Split('?')[0];
+        if (uri.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+            return url;
+
+        return url + ext;
+    }
+
+    private string BuildAdminViewUrl(string courseId, string fileId) =>
+        $"/api/admin/courses/{courseId}/files/{fileId}/view";
+
+    private string BuildSharedViewUrl(string shareToken) =>
+        $"/api/files/share/{shareToken}/view";
+
+    private async Task<CourseFile?> FindFileAsync(string courseId, string fileId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId) || string.IsNullOrWhiteSpace(fileId))
+            return null;
+
+        return await _context.CourseFiles
+            .Find(f => f.Id == fileId && f.CourseId == courseId.Trim())
+            .FirstOrDefaultAsync();
+    }
+
+    /// <summary>Đường dẫn folder trên Cloudinary: gojapan/courses/{courseId}</summary>
+    private string GetCloudinaryFolder(string courseId) =>
+        $"{_cloudinarySettings.RootFolder}/courses/{courseId}";
+
+    private CourseFileDto MapToDto(CourseFile file) =>
+        new(
+            file.Id,
+            file.CourseId,
+            file.FileName,
+            file.FileUrl,
+            BuildAdminViewUrl(file.CourseId, file.Id),
+            file.ResourceType,
+            file.ContentType,
+            file.FileSizeBytes,
+            file.IsShared,
+            file.ShareToken,
+            file.IsShared && !string.IsNullOrEmpty(file.ShareToken)
+                ? $"{_appSettings.FrontendUrl.TrimEnd('/')}/share/file/{file.ShareToken}"
+                : null,
+            file.UploadedAt,
+            file.UploadedBy);
+
+    private async Task<UploadResult> UploadToCloudinaryAsync(
+        Stream stream,
+        string fileName,
+        string folder,
+        string publicId,
+        string resourceType)
+    {
+        var fileDescription = new FileDescription(fileName, stream);
+
+        return resourceType switch
+        {
+            "image" => await _cloudinary.UploadAsync(new ImageUploadParams
+            {
+                File = fileDescription,
+                Folder = folder,
+                PublicId = publicId,
+                UseFilename = true,
+                UniqueFilename = false,
+                Overwrite = false
+            }),
+            "video" => await _cloudinary.UploadAsync(new VideoUploadParams
+            {
+                File = fileDescription,
+                Folder = folder,
+                PublicId = publicId,
+                UseFilename = true,
+                UniqueFilename = false,
+                Overwrite = false
+            }),
+            _ => await _cloudinary.UploadAsync(new RawUploadParams
+            {
+                File = fileDescription,
+                Folder = folder,
+                PublicId = publicId,
+                UseFilename = true,
+                UniqueFilename = false,
+                Overwrite = false
+            })
+        };
+    }
+
+    private static string GetResourceType(string extension) =>
+        ImageExtensions.Contains(extension) ? "image"
+        : VideoExtensions.Contains(extension) ? "video"
+        : "raw";
+
+    private static ResourceType ParseResourceType(string resourceType) =>
+        resourceType switch
+        {
+            "image" => ResourceType.Image,
+            "video" => ResourceType.Video,
+            _ => ResourceType.Raw
+        };
+}

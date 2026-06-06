@@ -13,11 +13,16 @@ public class CoursesController : ControllerBase
 {
     private readonly ICourseService _courseService;
     private readonly IUserService _userService;
+    private readonly ICourseFileService _courseFileService;
 
-    public CoursesController(ICourseService courseService, IUserService userService)
+    public CoursesController(
+        ICourseService courseService,
+        IUserService userService,
+        ICourseFileService courseFileService)
     {
         _courseService = courseService;
         _userService = userService;
+        _courseFileService = courseFileService;
     }
 
     [HttpPost]
@@ -93,5 +98,64 @@ public class CoursesController : ControllerBase
             return StatusCode(403, new ApiErrorResponse("Bạn không có quyền truy cập khóa học này."));
 
         return Ok(lessons);
+    }
+
+    /// <summary>
+    /// GET /api/courses/{courseId}/shared-files
+    /// Học viên đã đăng ký — xem danh sách file được Admin chia sẻ.
+    /// </summary>
+    [HttpGet("{courseId}/shared-files")]
+    [Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> GetSharedFiles(string courseId)
+    {
+        var userId = User.FindFirst("UserId")?.Value;
+        if (string.IsNullOrEmpty(userId))
+            return Unauthorized(new ApiErrorResponse("Token không hợp lệ."));
+
+        var (success, error, files) = await _courseFileService.GetSharedFilesForStudentAsync(courseId, userId);
+        if (!success)
+            return StatusCode(403, new ApiErrorResponse(error!));
+
+        return Ok(files);
+    }
+
+    /// <summary>Xem trực tiếp file được share (inline).</summary>
+    [HttpGet("{courseId}/shared-files/{fileId}/view")]
+    [Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> ViewSharedFile(string courseId, string fileId)
+    {
+        var userId = User.FindFirst("UserId")?.Value;
+        if (string.IsNullOrEmpty(userId))
+            return Unauthorized(new ApiErrorResponse("Token không hợp lệ."));
+
+        var result = await _courseFileService.OpenStudentSharedFileStreamAsync(courseId, fileId, userId);
+        if (result is null)
+            return StatusCode(403, new ApiErrorResponse("File không tồn tại hoặc bạn không có quyền truy cập."));
+
+        var (stream, contentType, fileName) = result.Value;
+        //Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\""; //chứa ký tự tiếng Việt có dấu
+        //Fix
+        // Mã hóa tên file để tránh lỗi ký tự non-ASCII
+        var encodedFileName = Uri.EscapeDataString(fileName);
+        // Sử dụng filename*=UTF-8'' để trình duyệt hiểu đây là chuỗi đã mã hóa UTF-8
+        Response.Headers.ContentDisposition = $"inline; filename=\"{encodedFileName}\"; filename*=UTF-8''{encodedFileName}";
+        return File(stream!, contentType);
+    }
+
+    /// <summary>Tải xuống file được share (attachment).</summary>
+    [HttpGet("{courseId}/shared-files/{fileId}/download")]
+    [Authorize(Roles = Roles.Student)]
+    public async Task<IActionResult> DownloadSharedFile(string courseId, string fileId)
+    {
+        var userId = User.FindFirst("UserId")?.Value;
+        if (string.IsNullOrEmpty(userId))
+            return Unauthorized(new ApiErrorResponse("Token không hợp lệ."));
+
+        var result = await _courseFileService.OpenStudentSharedFileStreamAsync(courseId, fileId, userId);
+        if (result is null)
+            return StatusCode(403, new ApiErrorResponse("File không tồn tại hoặc bạn không có quyền truy cập."));
+
+        var (stream, contentType, fileName) = result.Value;
+        return File(stream!, contentType, fileName);
     }
 }

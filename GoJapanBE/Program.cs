@@ -1,4 +1,5 @@
 using System.Text;
+using CloudinaryDotNet;
 using GoJapanBE.Configuration;
 using GoJapanBE.Hubs;
 using GoJapanBE.Seed;
@@ -14,18 +15,38 @@ builder.Services.Configure<MongoDbSettings>(
     builder.Configuration.GetSection("MongoDbSettings"));
 builder.Services.Configure<JwtSettings>(
     builder.Configuration.GetSection("JwtSettings"));
+builder.Services.Configure<CloudinarySettings>(
+    builder.Configuration.GetSection("CloudinarySettings"));
+builder.Services.Configure<AppSettings>(
+    builder.Configuration.GetSection("AppSettings"));
 
 var mongoSettings = builder.Configuration.GetSection("MongoDbSettings").Get<MongoDbSettings>()
     ?? throw new InvalidOperationException("MongoDbSettings is not configured.");
 var jwtSettings = builder.Configuration.GetSection("JwtSettings").Get<JwtSettings>()
     ?? throw new InvalidOperationException("JwtSettings is not configured.");
+var cloudinarySettings = builder.Configuration.GetSection("CloudinarySettings").Get<CloudinarySettings>()
+    ?? throw new InvalidOperationException("CloudinarySettings is not configured.");
+var appSettings = builder.Configuration.GetSection("AppSettings").Get<AppSettings>()
+    ?? new AppSettings();
 
 builder.Services.AddSingleton(mongoSettings);
 builder.Services.AddSingleton(jwtSettings);
+builder.Services.AddSingleton(cloudinarySettings);
+builder.Services.AddSingleton(appSettings);
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton(_ =>
+{
+    var account = new Account(
+        cloudinarySettings.CloudName,
+        cloudinarySettings.ApiKey,
+        cloudinarySettings.ApiSecret);
+    return new Cloudinary(account);
+});
 builder.Services.AddSingleton<IMongoDbContext, MongoDbContext>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IAdminUserService, AdminUserService>();
 builder.Services.AddScoped<ICourseService, CourseService>();
+builder.Services.AddScoped<ICourseFileService, CourseFileService>();
 builder.Services.AddScoped<IChatService, ChatService>();
 builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
