@@ -15,6 +15,12 @@ public class CourseFile
     /// <summary>Mã khóa học (Course.CourseId) — tương ứng folder trên Cloudinary.</summary>
     public string CourseId { get; set; } = string.Empty;
 
+    /// <summary>ID đối tượng sở hữu file (CourseId, LessonId, ...).</summary>
+    public string ObjectId { get; set; } = string.Empty;
+
+    /// <summary>Kiểu đối tượng — xem <see cref="Constants.FileObjectTypes"/>.</summary>
+    public string ObjectType { get; set; } = string.Empty;
+
     public string FileName { get; set; } = string.Empty;
 
     /// <summary>Public ID trên Cloudinary — dùng khi xóa file.</summary>

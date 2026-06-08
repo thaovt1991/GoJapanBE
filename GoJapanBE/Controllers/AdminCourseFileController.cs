@@ -45,10 +45,15 @@ public class AdminCourseFileController : ControllerBase
     /// <summary>POST — Upload file vào folder Cloudinary courses/{courseId}.</summary>
     [HttpPost]
     [RequestSizeLimit(52_428_800)] // 50 MB
-    public async Task<IActionResult> UploadFile(string courseId, IFormFile file)
+    public async Task<IActionResult> UploadFile(
+        string courseId,
+        IFormFile file,
+        [FromForm] string? objectId = null,
+        [FromForm] string? objectType = null)
     {
         var username = User.FindFirst("Username")?.Value ?? "admin";
-        var (success, error, uploaded) = await _courseFileService.UploadAsync(courseId, file, username);
+        var (success, error, uploaded) = await _courseFileService.UploadAsync(
+            courseId, file, username, objectId, objectType);
 
         if (!success)
             return BadRequest(new ApiErrorResponse(error!));

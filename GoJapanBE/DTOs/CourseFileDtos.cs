@@ -3,6 +3,8 @@ namespace GoJapanBE.DTOs;
 public record CourseFileDto(
     string Id,
     string CourseId,
+    string ObjectId,
+    string ObjectType,
     string FileName,
     string FileUrl,
     string ViewUrl,
@@ -30,6 +32,8 @@ public record SharedFileResponse(
 public record StudentCourseFileDto(
     string Id,
     string CourseId,
+    string ObjectId,
+    string ObjectType,
     string FileName,
     string ResourceType,
     string ContentType,

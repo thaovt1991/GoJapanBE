@@ -13,7 +13,8 @@ public interface ICourseFileService
     Task<List<CourseFileDto>> GetFilesByCourseAsync(string courseId);
     Task<CourseFileDto?> GetFileByIdAsync(string courseId, string fileId);
     Task<(bool Success, string? Error, CourseFileDto? File)> UploadAsync(
-        string courseId, IFormFile file, string uploadedBy);
+        string courseId, IFormFile file, string uploadedBy,
+        string? objectId = null, string? objectType = null);
     Task<(bool Success, string? Error, CourseFileDto? File)> ToggleShareAsync(
         string courseId, string fileId, bool enable);
     Task<(bool Success, string? Error)> DeleteAsync(string courseId, string fileId);
@@ -74,7 +75,9 @@ public class CourseFileService : ICourseFileService
     public async Task<(bool Success, string? Error, CourseFileDto? File)> UploadAsync(
         string courseId,
         IFormFile file,
-        string uploadedBy)
+        string uploadedBy,
+        string? objectId = null,
+        string? objectType = null)
     {
         if (string.IsNullOrWhiteSpace(courseId))
             return (false, "Mã khóa học không hợp lệ.", null);
@@ -82,17 +85,25 @@ public class CourseFileService : ICourseFileService
         if (file is null || file.Length == 0)
             return (false, "File không hợp lệ hoặc rỗng.", null);
 
-        // ── Kiểm tra khóa học tồn tại ──
-        var courseExists = await _context.Courses
-            .Find(c => c.CourseId == courseId.Trim())
-            .AnyAsync();
+        var trimmedCourseId = courseId.Trim();
 
-        if (!courseExists)
+        // ── Kiểm tra khóa học tồn tại ──
+        var course = await _context.Courses
+            .Find(c => c.CourseId == trimmedCourseId)
+            .FirstOrDefaultAsync();
+
+        if (course is null)
             return (false, "Khóa học không tồn tại.", null);
+
+        var (resolveSuccess, resolveError, resolvedObjectId, resolvedObjectType) =
+            ResolveObjectTarget(trimmedCourseId, course, objectId, objectType);
+
+        if (!resolveSuccess)
+            return (false, resolveError, null);
 
         var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
         var resourceType = GetResourceType(ext);
-        var folder = GetCloudinaryFolder(courseId.Trim());
+        var folder = GetCloudinaryFolder(trimmedCourseId);
         // PublicId chỉ cần guid + extension — folder đã chứa courseId
         var publicId = $"{Guid.NewGuid():N}{ext}";
 
@@ -106,7 +117,9 @@ public class CourseFileService : ICourseFileService
 
         var courseFile = new CourseFile
         {
-            CourseId = courseId.Trim(),
+            CourseId = trimmedCourseId,
+            ObjectId = resolvedObjectId!,
+            ObjectType = resolvedObjectType!,
             FileName = file.FileName,
             CloudinaryPublicId = uploadResult.PublicId,
             ResourceType = resourceType,
@@ -274,6 +287,8 @@ public class CourseFileService : ICourseFileService
         new(
             file.Id,
             file.CourseId,
+            ResolveStoredObjectId(file),
+            ResolveStoredObjectType(file),
             file.FileName,
             file.ResourceType,
             file.ContentType,
@@ -344,6 +359,8 @@ public class CourseFileService : ICourseFileService
         new(
             file.Id,
             file.CourseId,
+            ResolveStoredObjectId(file),
+            ResolveStoredObjectType(file),
             file.FileName,
             file.FileUrl,
             BuildAdminViewUrl(file.CourseId, file.Id),
@@ -357,6 +374,44 @@ public class CourseFileService : ICourseFileService
                 : null,
             file.UploadedAt,
             file.UploadedBy);
+
+    /// <summary>Chuẩn hóa ObjectId/ObjectType — tương thích bản ghi cũ chỉ có CourseId.</summary>
+    private static string ResolveStoredObjectId(CourseFile file) =>
+        string.IsNullOrWhiteSpace(file.ObjectId) ? file.CourseId : file.ObjectId;
+
+    private static string ResolveStoredObjectType(CourseFile file) =>
+        string.IsNullOrWhiteSpace(file.ObjectType) ? FileObjectTypes.Course : file.ObjectType;
+
+    private static (bool Success, string? Error, string? ObjectId, string? ObjectType) ResolveObjectTarget(
+        string courseId,
+        Course course,
+        string? objectId,
+        string? objectType)
+    {
+        var resolvedObjectType = string.IsNullOrWhiteSpace(objectType)
+            ? FileObjectTypes.Course
+            : objectType.Trim();
+
+        if (!FileObjectTypes.IsValid(resolvedObjectType))
+            return (false, "ObjectType không hợp lệ. Giá trị cho phép: Course, Lesson.", null, null);
+
+        var resolvedObjectId = string.IsNullOrWhiteSpace(objectId)
+            ? courseId
+            : objectId.Trim();
+
+        if (resolvedObjectType == FileObjectTypes.Course)
+        {
+            if (!string.Equals(resolvedObjectId, courseId, StringComparison.Ordinal))
+                return (false, "ObjectId phải trùng mã khóa học khi ObjectType là Course.", null, null);
+        }
+        else if (resolvedObjectType == FileObjectTypes.Lesson)
+        {
+            if (!course.Lessons.Any(l => l.LessonId == resolvedObjectId))
+                return (false, "Bài học không tồn tại trong khóa học.", null, null);
+        }
+
+        return (true, null, resolvedObjectId, resolvedObjectType);
+    }
 
     private async Task<UploadResult> UploadToCloudinaryAsync(
         Stream stream,
