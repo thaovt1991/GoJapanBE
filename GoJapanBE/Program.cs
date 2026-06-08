@@ -28,6 +28,10 @@ var cloudinarySettings = builder.Configuration.GetSection("CloudinarySettings").
     ?? throw new InvalidOperationException("CloudinarySettings is not configured.");
 var appSettings = builder.Configuration.GetSection("AppSettings").Get<AppSettings>()
     ?? new AppSettings();
+var allowedOrigins = builder.Configuration
+    .GetSection("AllowedOrigins")
+    .Get<string[]>() ?? Array.Empty<string>();
+
 
 builder.Services.AddSingleton(mongoSettings);
 builder.Services.AddSingleton(jwtSettings);
@@ -124,7 +128,7 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AngularApp", policy =>
     {
-        policy.WithOrigins("http://localhost:4200")
+        policy.WithOrigins(allowedOrigins)
             .AllowAnyHeader()
             .AllowAnyMethod()
             .AllowCredentials();
