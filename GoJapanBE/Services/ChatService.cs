@@ -55,36 +55,35 @@ public class ChatService : IChatService
 
     public async Task<List<ChatContactDto>> GetContactsForAdminAsync(string adminId)
     {
+        var students = await _context.Users
+            .Find(u => u.Role == Roles.Student)
+            .ToListAsync();
+
         var messages = await _context.ChatMessages
             .Find(m => m.SenderId == adminId || m.ReceiverId == adminId)
             .SortByDescending(m => m.Timestamp)
             .ToListAsync();
 
-        var userIds = messages
-            .Select(m => m.SenderId == adminId ? m.ReceiverId : m.SenderId)
-            .Where(id => id != adminId && id != ChatConstants.BotSystemId)
-            .Distinct()
-            .ToList();
-
-        var contacts = new List<ChatContactDto>();
-        foreach (var userId in userIds)
+        var contacts = students.Select(u =>
         {
-            var user = await _context.Users.Find(u => u.Id == userId).FirstOrDefaultAsync();
             var lastAt = messages
                 .Where(m =>
-                    (m.SenderId == userId && m.ReceiverId == adminId) ||
-                    (m.SenderId == adminId && m.ReceiverId == userId))
+                    (m.SenderId == u.Id && m.ReceiverId == adminId) ||
+                    (m.SenderId == adminId && m.ReceiverId == u.Id))
                 .MaxBy(m => m.Timestamp)?.Timestamp;
 
-            contacts.Add(new ChatContactDto(
-                userId,
-                user?.Username,
-                user?.FullName,
-                user?.IsOnline ?? false,
-                lastAt));
-        }
+            return new ChatContactDto(
+                u.Id,
+                u.Username,
+                u.FullName,
+                u.IsOnline,
+                lastAt);
+        })
+        .OrderByDescending(c => c.LastMessageAt ?? DateTime.MinValue)
+        .ThenBy(c => c.FullName ?? c.Username ?? string.Empty)
+        .ToList();
 
-        return contacts.OrderByDescending(c => c.LastMessageAt).ToList();
+        return contacts;
     }
 
     public async Task<string?> GetAdminIdAsync()
