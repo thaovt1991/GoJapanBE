@@ -47,7 +47,7 @@ public class ChatService : IChatService
 
         var messages = await _context.ChatMessages
             .Find(filter)
-            .SortBy(m => m.Timestamp)
+            .SortByDescending(m => m.Timestamp)
             .ToListAsync();
 
         return messages.Select(MapToDto).ToList();
