@@ -19,6 +19,8 @@ builder.Services.Configure<CloudinarySettings>(
     builder.Configuration.GetSection("CloudinarySettings"));
 builder.Services.Configure<AppSettings>(
     builder.Configuration.GetSection("AppSettings"));
+builder.Services.Configure<EmailSettings>(
+    builder.Configuration.GetSection("EmailSettings"));
 
 var mongoSettings = builder.Configuration.GetSection("MongoDbSettings").Get<MongoDbSettings>()
     ?? throw new InvalidOperationException("MongoDbSettings is not configured.");
@@ -53,7 +55,9 @@ builder.Services.AddScoped<ICourseService, CourseService>();
 builder.Services.AddScoped<ICourseFileService, CourseFileService>();
 builder.Services.AddScoped<IProgressService, ProgressService>();
 builder.Services.AddScoped<IRegistrationService, RegistrationService>();
+builder.Services.AddScoped<IQuizService, QuizService>();
 builder.Services.AddScoped<IChatService, ChatService>();
+builder.Services.AddSingleton<IEmailService, SmtpEmailService>();
 builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddSingleton<IRsaService, RsaService>();

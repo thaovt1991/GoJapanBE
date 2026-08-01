@@ -1,3 +1,4 @@
+using GoJapanBE.Configuration;
 using GoJapanBE.Constants;
 using GoJapanBE.DTOs;
 using GoJapanBE.Hubs;
@@ -21,11 +22,22 @@ public class RegistrationService : IRegistrationService
 {
     private readonly IMongoDbContext _context;
     private readonly IHubContext<ChatHub> _hubContext;
+    private readonly IEmailService _emailService;
+    private readonly AppSettings _appSettings;
+    private readonly ILogger<RegistrationService> _logger;
 
-    public RegistrationService(IMongoDbContext context, IHubContext<ChatHub> hubContext)
+    public RegistrationService(
+        IMongoDbContext context,
+        IHubContext<ChatHub> hubContext,
+        IEmailService emailService,
+        AppSettings appSettings,
+        ILogger<RegistrationService> logger)
     {
         _context = context;
         _hubContext = hubContext;
+        _emailService = emailService;
+        _appSettings = appSettings;
+        _logger = logger;
     }
 
     public async Task<(bool Success, string? Error, CourseRegistrationDto? Registration)> JoinCourseAsync(
@@ -91,6 +103,14 @@ public class RegistrationService : IRegistrationService
 
         await _hubContext.Clients.Group(ChatConstants.AdminGroup)
             .SendAsync("ReceiveAdminNotification", adminNotification);
+
+        await TrySendEmailAsync(() => _emailService.SendCoursePaymentPendingAsync(
+            user.Email,
+            user.FullName,
+            course.Title,
+            course.CourseId,
+            course.Price,
+            _appSettings.FrontendUrl));
 
         return (true, null, MapToDto(registration));
     }
@@ -169,6 +189,20 @@ public class RegistrationService : IRegistrationService
         await _hubContext.Clients.User(registration.UserId)
             .SendAsync("ReceiveStudentNotification", studentNotification);
 
+        var student = await _context.Users
+            .Find(u => u.Id == registration.UserId)
+            .FirstOrDefaultAsync();
+
+        if (student is not null)
+        {
+            await TrySendEmailAsync(() => _emailService.SendCourseApprovedAsync(
+                student.Email,
+                student.FullName,
+                registration.CourseName,
+                registration.CourseId,
+                _appSettings.FrontendUrl));
+        }
+
         return (true, null);
     }
 
@@ -197,6 +231,20 @@ public class RegistrationService : IRegistrationService
         await _hubContext.Clients.User(registration.UserId)
             .SendAsync("ReceiveStudentNotification", studentNotification);
 
+        var student = await _context.Users
+            .Find(u => u.Id == registration.UserId)
+            .FirstOrDefaultAsync();
+
+        if (student is not null)
+        {
+            await TrySendEmailAsync(() => _emailService.SendCourseRejectedAsync(
+                student.Email,
+                student.FullName,
+                registration.CourseName,
+                registration.CourseId,
+                _appSettings.FrontendUrl));
+        }
+
         return (true, null);
     }
 
@@ -211,4 +259,16 @@ public class RegistrationService : IRegistrationService
 
     private static string TruncateContent(string content, int maxLength = 120) =>
         content.Length <= maxLength ? content : content[..maxLength] + "…";
+
+    private async Task TrySendEmailAsync(Func<Task> sendAction)
+    {
+        try
+        {
+            await sendAction();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Gửi email thông báo khóa học thất bại — bỏ qua, không chặn luồng chính.");
+        }
+    }
 }

@@ -16,10 +16,12 @@ namespace GoJapanBE.Controllers;
 public class AdminUserController : ControllerBase
 {
     private readonly IAdminUserService _adminUserService;
+    private readonly IQuizService _quizService;
 
-    public AdminUserController(IAdminUserService adminUserService)
+    public AdminUserController(IAdminUserService adminUserService, IQuizService quizService)
     {
         _adminUserService = adminUserService;
+        _quizService = quizService;
     }
 
     /// <summary>
@@ -94,5 +96,17 @@ public class AdminUserController : ControllerBase
             return BadRequest(new ApiErrorResponse(error!));
 
         return Ok(new { message = "Gán khóa học thành công." });
+    }
+
+    /// <summary>GET /api/admin/students/{id}/quiz-history — lịch sử bài kiểm tra đã nộp.</summary>
+    [HttpGet("{id}/quiz-history")]
+    public async Task<IActionResult> GetQuizHistory(string id)
+    {
+        var detail = await _adminUserService.GetStudentDetailAsync(id);
+        if (detail is null)
+            return NotFound(new ApiErrorResponse("Không tìm thấy học viên."));
+
+        var items = await _quizService.GetAdminStudentHistoryAsync(id);
+        return Ok(items);
     }
 }

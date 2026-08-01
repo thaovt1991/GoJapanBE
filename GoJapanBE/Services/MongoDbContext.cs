@@ -12,6 +12,8 @@ public interface IMongoDbContext
     IMongoCollection<CourseFile> CourseFiles { get; }
     IMongoCollection<LearningProgress> LearningProgresses { get; }
     IMongoCollection<CourseRegistration> CourseRegistrations { get; }
+    IMongoCollection<Quiz> Quizzes { get; }
+    IMongoCollection<QuizAttempt> QuizAttempts { get; }
 }
 
 public class MongoDbContext : IMongoDbContext
@@ -26,6 +28,8 @@ public class MongoDbContext : IMongoDbContext
         CourseFiles = database.GetCollection<CourseFile>("courseFiles");
         LearningProgresses = database.GetCollection<LearningProgress>("LearningProgresses");
         CourseRegistrations = database.GetCollection<CourseRegistration>("CourseRegistrations");
+        Quizzes = database.GetCollection<Quiz>("Quizzes");
+        QuizAttempts = database.GetCollection<QuizAttempt>("QuizAttempts");
 
         // ── Unique index trên CourseId — đảm bảo mã khóa học Admin nhập không trùng ──
         var courseIdIndex = new CreateIndexModel<Course>(
@@ -59,6 +63,21 @@ public class MongoDbContext : IMongoDbContext
                 .Ascending(f => f.ObjectId));
 
         CourseFiles.Indexes.CreateOne(fileObjectIndex);
+
+        var quizCourseIndex = new CreateIndexModel<Quiz>(
+            Builders<Quiz>.IndexKeys
+                .Ascending(q => q.CourseId)
+                .Ascending(q => q.Order));
+
+        Quizzes.Indexes.CreateOne(quizCourseIndex);
+
+        var attemptIndex = new CreateIndexModel<QuizAttempt>(
+            Builders<QuizAttempt>.IndexKeys
+                .Ascending(a => a.UserId)
+                .Ascending(a => a.QuizId)
+                .Ascending(a => a.StartedAt));
+
+        QuizAttempts.Indexes.CreateOne(attemptIndex);
     }
 
     public IMongoCollection<User> Users { get; }
@@ -67,4 +86,6 @@ public class MongoDbContext : IMongoDbContext
     public IMongoCollection<CourseFile> CourseFiles { get; }
     public IMongoCollection<LearningProgress> LearningProgresses { get; }
     public IMongoCollection<CourseRegistration> CourseRegistrations { get; }
+    public IMongoCollection<Quiz> Quizzes { get; }
+    public IMongoCollection<QuizAttempt> QuizAttempts { get; }
 }

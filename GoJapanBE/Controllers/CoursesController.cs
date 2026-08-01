@@ -98,6 +98,17 @@ public class CoursesController : ControllerBase
         return Ok(response);
     }
 
+    [HttpDelete("{courseId}")]
+    [Authorize(Roles = Roles.Admin)]
+    public async Task<IActionResult> DeleteCourse(string courseId)
+    {
+        var (success, error) = await _courseService.DeleteCourseAsync(courseId);
+        if (!success)
+            return BadRequest(new ApiErrorResponse(error!));
+
+        return Ok(new { message = "Đã xóa khóa học." });
+    }
+
     [HttpGet("{courseId}/lessons")]
     [Authorize]
     public async Task<IActionResult> GetLessons(string courseId)

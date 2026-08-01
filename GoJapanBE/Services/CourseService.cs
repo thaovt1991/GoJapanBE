@@ -14,6 +14,7 @@ public interface ICourseService
         string courseId, UpdateCourseRequest request);
     Task<(bool Success, string? Error, CourseDetailResponse? Response)> SetCourseVisibilityAsync(
         string courseId, bool isHidden);
+    Task<(bool Success, string? Error)> DeleteCourseAsync(string courseId);
     Task<List<LessonDto>?> GetLessonsWithContentAsync(string courseId, string userId, string role);
 }
 
@@ -198,6 +199,39 @@ public class CourseService : ICourseService
 
         course.IsHidden = isHidden;
         return (true, null, MapToDetailResponse(course));
+    }
+
+    public async Task<(bool Success, string? Error)> DeleteCourseAsync(string courseId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId))
+            return (false, "Mã khóa học không hợp lệ.");
+
+        var id = courseId.Trim();
+        var result = await _context.Courses.DeleteOneAsync(c => c.CourseId == id);
+        if (result.DeletedCount == 0)
+            return (false, "Không tìm thấy khóa học.");
+
+        await _context.Quizzes.DeleteManyAsync(q => q.CourseId == id);
+        await _context.QuizAttempts.DeleteManyAsync(a => a.CourseId == id);
+        await _context.CourseFiles.DeleteManyAsync(f => f.CourseId == id);
+        await _context.LearningProgresses.DeleteManyAsync(p => p.CourseId == id);
+        await _context.CourseRegistrations.DeleteManyAsync(r => r.CourseId == id);
+
+        // Gỡ CourseId khỏi danh sách đăng ký của học viên
+        var usersWithCourse = await _context.Users
+            .Find(u => u.EnrolledCourseIds.Contains(id))
+            .ToListAsync();
+
+        foreach (var user in usersWithCourse)
+        {
+            user.EnrolledCourseIds.Remove(id);
+            if (user.CurrentCourseId == id)
+                user.CurrentCourseId = null;
+
+            await _context.Users.ReplaceOneAsync(u => u.Id == user.Id, user);
+        }
+
+        return (true, null);
     }
 
     /// <param name="courseId">Mã khóa học do Admin nhập (Course.CourseId), không phải MongoDB _id.</param>
