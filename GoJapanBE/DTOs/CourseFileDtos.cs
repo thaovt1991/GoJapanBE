@@ -38,4 +38,6 @@ public record StudentCourseFileDto(
     string ResourceType,
     string ContentType,
     long FileSizeBytes,
-    DateTime UploadedAt);
+    DateTime UploadedAt,
+    /// <summary>URL Cloudinary công khai — chỉ có với file Office (Word/Excel/PowerPoint) để xem qua Office Online Viewer.</summary>
+    string? OfficeFileUrl);

@@ -34,6 +34,7 @@ public class CourseFileService : ICourseFileService
     private readonly CloudinarySettings _cloudinarySettings;
     private readonly AppSettings _appSettings;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ILogger<CourseFileService> _logger;
 
     private static readonly HashSet<string> ImageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"];
     private static readonly HashSet<string> VideoExtensions = [".mp4", ".mov", ".avi", ".webm", ".mkv"];
@@ -43,13 +44,15 @@ public class CourseFileService : ICourseFileService
         Cloudinary cloudinary,
         CloudinarySettings cloudinarySettings,
         AppSettings appSettings,
-        IHttpClientFactory httpClientFactory)
+        IHttpClientFactory httpClientFactory,
+        ILogger<CourseFileService> logger)
     {
         _context = context;
         _cloudinary = cloudinary;
         _cloudinarySettings = cloudinarySettings;
         _appSettings = appSettings;
         _httpClientFactory = httpClientFactory;
+        _logger = logger;
     }
 
     public async Task<List<CourseFileDto>> GetFilesByCourseAsync(string courseId)
@@ -262,7 +265,10 @@ public class CourseFileService : ICourseFileService
         string userId)
     {
         if (!await IsStudentEnrolledAsync(userId, courseId))
+        {
+            _logger.LogWarning("View denied: user {UserId} not enrolled in {CourseId}", userId, courseId);
             return null;
+        }
 
         // ── Chỉ file đã bật IsShared mới được học viên truy cập ──
         var file = await _context.CourseFiles
@@ -293,7 +299,14 @@ public class CourseFileService : ICourseFileService
             file.ResourceType,
             file.ContentType,
             file.FileSizeBytes,
-            file.UploadedAt);
+            file.UploadedAt,
+            IsOfficeFile(file.FileName) ? EnsureFileExtension(file.FileUrl, file.FileName) : null);
+
+    private static readonly HashSet<string> OfficeExtensions =
+        new(StringComparer.OrdinalIgnoreCase) { ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx" };
+
+    private static bool IsOfficeFile(string fileName) =>
+        OfficeExtensions.Contains(Path.GetExtension(fileName));
 
     /// <summary>Tải file từ Cloudinary và trả stream với Content-Disposition inline.</summary>
     private async Task<(Stream? Stream, string ContentType, string FileName)?> FetchCloudinaryStreamAsync(
@@ -306,7 +319,13 @@ public class CourseFileService : ICourseFileService
         {
             var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
             if (!response.IsSuccessStatusCode)
+            {
+                response.Headers.TryGetValues("x-cld-error", out var cldError);
+                _logger.LogWarning(
+                    "Cloudinary fetch failed: {Status} {CldError} | fileId={FileId} url={Url}",
+                    (int)response.StatusCode, cldError?.FirstOrDefault(), file.Id, url);
                 return null;
+            }
 
             var stream = await response.Content.ReadAsStreamAsync();
             var contentType = !string.IsNullOrWhiteSpace(file.ContentType)
@@ -315,8 +334,9 @@ public class CourseFileService : ICourseFileService
 
             return (stream, contentType, file.FileName);
         }
-        catch
+        catch (Exception ex)
         {
+            _logger.LogError(ex, "Cloudinary fetch exception | fileId={FileId} url={Url}", file.Id, url);
             return null;
         }
     }
