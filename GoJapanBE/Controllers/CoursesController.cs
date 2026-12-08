@@ -191,4 +191,57 @@ public class CoursesController : ControllerBase
         var (stream, contentType, fileName) = result.Value;
         return File(stream!, contentType, fileName);
     }
+
+    // ── File đính kèm bài học: Admin hoặc học viên đã đăng ký ──
+
+    /// <summary>GET /api/courses/{courseId}/lessons/{lessonId}/files</summary>
+    [HttpGet("{courseId}/lessons/{lessonId}/files")]
+    [Authorize]
+    public async Task<IActionResult> GetLessonFiles(string courseId, string lessonId)
+    {
+        if (!await CanAccessAsync(courseId))
+            return StatusCode(403, new ApiErrorResponse("Bạn không có quyền truy cập khóa học này."));
+
+        return Ok(await _courseFileService.GetLessonFilesAsync(courseId, lessonId));
+    }
+
+    /// <summary>Xem trực tiếp file đính kèm bài học (inline).</summary>
+    [HttpGet("{courseId}/lessons/{lessonId}/files/{fileId}/view")]
+    [Authorize]
+    public async Task<IActionResult> ViewLessonFile(string courseId, string lessonId, string fileId)
+    {
+        if (!await CanAccessAsync(courseId))
+            return StatusCode(403, new ApiErrorResponse("Bạn không có quyền truy cập khóa học này."));
+
+        var result = await _courseFileService.OpenLessonFileStreamAsync(courseId, lessonId, fileId);
+        if (result is null)
+            return NotFound(new ApiErrorResponse("Không thể mở file."));
+
+        var (stream, contentType, fileName) = result.Value;
+        FileResponseHeaders.SetInline(Response, fileName);
+        return File(stream!, contentType);
+    }
+
+    /// <summary>Tải xuống file đính kèm bài học (attachment).</summary>
+    [HttpGet("{courseId}/lessons/{lessonId}/files/{fileId}/download")]
+    [Authorize]
+    public async Task<IActionResult> DownloadLessonFile(string courseId, string lessonId, string fileId)
+    {
+        if (!await CanAccessAsync(courseId))
+            return StatusCode(403, new ApiErrorResponse("Bạn không có quyền truy cập khóa học này."));
+
+        var result = await _courseFileService.OpenLessonFileStreamAsync(courseId, lessonId, fileId);
+        if (result is null)
+            return NotFound(new ApiErrorResponse("Không thể tải file."));
+
+        var (stream, contentType, fileName) = result.Value;
+        return File(stream!, contentType, fileName);
+    }
+
+    private async Task<bool> CanAccessAsync(string courseId)
+    {
+        var userId = User.FindFirst("UserId")?.Value ?? string.Empty;
+        var role = User.FindFirst("Role")?.Value ?? string.Empty;
+        return await _courseService.CanAccessCourseAsync(courseId, userId, role);
+    }
 }

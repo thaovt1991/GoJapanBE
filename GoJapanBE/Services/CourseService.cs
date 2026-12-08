@@ -23,10 +23,12 @@ public interface ICourseService
 public class CourseService : ICourseService
 {
     private readonly IMongoDbContext _context;
+    private readonly ICourseFileService _courseFileService;
 
-    public CourseService(IMongoDbContext context)
+    public CourseService(IMongoDbContext context, ICourseFileService courseFileService)
     {
         _context = context;
+        _courseFileService = courseFileService;
     }
 
     public async Task<(bool Success, string? Error, CourseDetailResponse? Response)> CreateCourseAsync(
@@ -190,6 +192,15 @@ public class CourseService : ICourseService
 
         await _context.Courses.UpdateOneAsync(filter, update);
 
+        // ── Bài học bị gỡ khỏi khóa → xóa file đính kèm (Cloudinary + DB) ──
+        var keptLessonIds = updatedLessons.Select(l => l.LessonId).ToHashSet();
+        var removedLessonIds = course.Lessons
+            .Select(l => l.LessonId)
+            .Where(id => !keptLessonIds.Contains(id))
+            .ToList();
+        if (removedLessonIds.Count > 0)
+            await _courseFileService.DeleteLessonFilesAsync(courseId.Trim(), removedLessonIds);
+
         course.Title = request.Title.Trim();
         course.Description = request.Description.Trim();
         course.Lecturer = request.Lecturer.Trim();
@@ -237,7 +248,8 @@ public class CourseService : ICourseService
 
         await _context.Quizzes.DeleteManyAsync(q => q.CourseId == id);
         await _context.QuizAttempts.DeleteManyAsync(a => a.CourseId == id);
-        await _context.CourseFiles.DeleteManyAsync(f => f.CourseId == id);
+        // Xóa file trên Cloudinary (theo folder khóa) + bản ghi DB
+        await _courseFileService.DeleteAllCourseFilesAsync(id);
         await _context.LearningProgresses.DeleteManyAsync(p => p.CourseId == id);
         await _context.CourseRegistrations.DeleteManyAsync(r => r.CourseId == id);
 

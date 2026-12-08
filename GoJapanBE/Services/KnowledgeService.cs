@@ -29,7 +29,8 @@ public interface IKnowledgeService
 
 public class KnowledgeService : IKnowledgeService
 {
-    private const string CloudinaryFolder = "knowledge";
+    /// <summary>Folder Cloudinary chứa media bài viết — dùng chung với job dọn file mồ côi.</summary>
+    public const string CloudinaryFolder = "knowledge";
     private const int MaxCommentLength = 2000;
 
     private static readonly HashSet<string> ImageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"];
@@ -144,9 +145,23 @@ public class KnowledgeService : IKnowledgeService
         var post = await _context.KnowledgePosts.Find(p => p.Id == id).FirstOrDefaultAsync();
         if (post is null) return (false, "Không tìm thấy bài viết.");
 
+        // ── Xóa file trên Cloudinary TRƯỚC: lỗi thì giữ bài để Admin thử lại, tránh mất dấu file ──
+        var failed = await DestroyMediaAsync(post.Media);
+        if (failed.Count > 0)
+        {
+            // Bỏ các media đã xóa thành công khỏi bài để lần thử lại chỉ xử lý phần còn lại
+            post.Media = post.Media
+                .Where(m => string.IsNullOrEmpty(m.PublicId) || failed.Contains(m.PublicId))
+                .ToList();
+            if (post.CoverImageUrl is not null && post.Media.All(m => m.Url != post.CoverImageUrl))
+                post.CoverImageUrl = post.Media.FirstOrDefault(m => m.Type == "image")?.Url;
+            await _context.KnowledgePosts.ReplaceOneAsync(p => p.Id == id, post);
+
+            return (false, $"Xóa {failed.Count} file trên Cloudinary thất bại. Bài viết chưa bị xóa, vui lòng thử lại.");
+        }
+
         await _context.KnowledgePosts.DeleteOneAsync(p => p.Id == id);
         await _context.KnowledgeComments.DeleteManyAsync(c => c.PostId == id);
-        await DestroyMediaAsync(post.Media);
         return (true, null);
     }
 
@@ -327,24 +342,32 @@ public class KnowledgeService : IKnowledgeService
         return images.FirstOrDefault();
     }
 
-    private async Task DestroyMediaAsync(IEnumerable<KnowledgeMedia> media)
+    /// <summary>Xóa media trên Cloudinary. Trả về PublicId các file xóa thất bại.</summary>
+    private async Task<HashSet<string>> DestroyMediaAsync(IEnumerable<KnowledgeMedia> media)
     {
+        var failed = new HashSet<string>();
         foreach (var m in media.Where(m => !string.IsNullOrEmpty(m.PublicId)))
         {
             try
             {
                 var result = await _cloudinary.DestroyAsync(new DeletionParams(m.PublicId)
                 {
-                    ResourceType = m.Type == "video" ? ResourceType.Video : ResourceType.Image
+                    ResourceType = m.Type == "video" ? ResourceType.Video : ResourceType.Image,
+                    Invalidate = true // xóa luôn bản cache trên CDN
                 });
                 if (result.Result != "ok" && result.Result != "not found")
+                {
+                    failed.Add(m.PublicId!);
                     _logger.LogWarning("Không xóa được media {PublicId}: {Error}", m.PublicId, result.Error?.Message);
+                }
             }
             catch (Exception ex)
             {
+                failed.Add(m.PublicId!);
                 _logger.LogWarning(ex, "Lỗi khi xóa media {PublicId} trên Cloudinary", m.PublicId);
             }
         }
+        return failed;
     }
 
     private static KnowledgePostDto MapToDto(KnowledgePost p) => new(

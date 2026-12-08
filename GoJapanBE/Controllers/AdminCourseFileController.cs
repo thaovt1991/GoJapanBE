@@ -44,7 +44,8 @@ public class AdminCourseFileController : ControllerBase
 
     /// <summary>POST — Upload file vào folder Cloudinary courses/{courseId}.</summary>
     [HttpPost]
-    [RequestSizeLimit(52_428_800)] // 50 MB
+    [RequestSizeLimit(104_857_600)] // 100 MB — đủ cho video bài học
+    [RequestFormLimits(MultipartBodyLengthLimit = 104_857_600)]
     public async Task<IActionResult> UploadFile(
         string courseId,
         IFormFile file,

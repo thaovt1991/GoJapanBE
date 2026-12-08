@@ -25,6 +25,16 @@ public interface ICourseFileService
         string courseId, string userId);
     Task<(Stream? Stream, string ContentType, string FileName)?> OpenStudentSharedFileStreamAsync(
         string courseId, string fileId, string userId);
+
+    /// <summary>Danh sách file đính kèm của bài học (không kiểm tra quyền — controller kiểm tra trước).</summary>
+    Task<List<LessonFileDto>> GetLessonFilesAsync(string courseId, string lessonId);
+    Task<(Stream? Stream, string ContentType, string FileName)?> OpenLessonFileStreamAsync(
+        string courseId, string lessonId, string fileId);
+
+    /// <summary>Xóa file đính kèm (Cloudinary + DB) của các bài học bị gỡ khỏi khóa.</summary>
+    Task DeleteLessonFilesAsync(string courseId, IEnumerable<string> lessonIds);
+    /// <summary>Xóa toàn bộ file của khóa học trên Cloudinary (theo folder) và trong DB.</summary>
+    Task DeleteAllCourseFilesAsync(string courseId);
 }
 
 public class CourseFileService : ICourseFileService
@@ -279,6 +289,125 @@ public class CourseFileService : ICourseFileService
         return await FetchCloudinaryStreamAsync(file);
     }
 
+    public async Task<List<LessonFileDto>> GetLessonFilesAsync(string courseId, string lessonId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId) || string.IsNullOrWhiteSpace(lessonId))
+            return [];
+
+        var files = await _context.CourseFiles
+            .Find(f => f.CourseId == courseId.Trim()
+                && f.ObjectType == FileObjectTypes.Lesson
+                && f.ObjectId == lessonId.Trim())
+            .SortBy(f => f.UploadedAt)
+            .ToListAsync();
+
+        return files.Select(MapToLessonDto).ToList();
+    }
+
+    public async Task<(Stream? Stream, string ContentType, string FileName)?> OpenLessonFileStreamAsync(
+        string courseId, string lessonId, string fileId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId) || string.IsNullOrWhiteSpace(lessonId) || string.IsNullOrWhiteSpace(fileId))
+            return null;
+
+        var file = await _context.CourseFiles
+            .Find(f => f.Id == fileId
+                && f.CourseId == courseId.Trim()
+                && f.ObjectType == FileObjectTypes.Lesson
+                && f.ObjectId == lessonId.Trim())
+            .FirstOrDefaultAsync();
+
+        return file is null ? null : await FetchCloudinaryStreamAsync(file);
+    }
+
+    public async Task DeleteLessonFilesAsync(string courseId, IEnumerable<string> lessonIds)
+    {
+        var ids = lessonIds.Where(id => !string.IsNullOrWhiteSpace(id)).ToList();
+        if (string.IsNullOrWhiteSpace(courseId) || ids.Count == 0)
+            return;
+
+        var files = await _context.CourseFiles
+            .Find(f => f.CourseId == courseId.Trim()
+                && f.ObjectType == FileObjectTypes.Lesson
+                && ids.Contains(f.ObjectId))
+            .ToListAsync();
+
+        foreach (var file in files)
+        {
+            try
+            {
+                var result = await _cloudinary.DestroyAsync(new DeletionParams(file.CloudinaryPublicId)
+                {
+                    ResourceType = ParseResourceType(file.ResourceType),
+                    Invalidate = true
+                });
+                if (result.Result != "ok" && result.Result != "not found")
+                    _logger.LogWarning("Không xóa được file bài học {PublicId}: {Error}",
+                        file.CloudinaryPublicId, result.Error?.Message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Lỗi khi xóa file bài học {PublicId} trên Cloudinary", file.CloudinaryPublicId);
+            }
+        }
+
+        await _context.CourseFiles.DeleteManyAsync(f => files.Select(x => x.Id).Contains(f.Id));
+    }
+
+    public async Task DeleteAllCourseFilesAsync(string courseId)
+    {
+        if (string.IsNullOrWhiteSpace(courseId))
+            return;
+
+        var trimmed = courseId.Trim();
+        var prefix = $"{GetCloudinaryFolder(trimmed)}/";
+
+        // ── Xóa theo prefix folder: dọn cả file không còn bản ghi trong DB ──
+        foreach (var type in new[] { ResourceType.Image, ResourceType.Video, ResourceType.Raw })
+        {
+            try
+            {
+                var result = await _cloudinary.DeleteResourcesAsync(new DelResParams
+                {
+                    Prefix = prefix,
+                    ResourceType = type,
+                    Type = "upload",
+                    Invalidate = true
+                });
+                if (result.Error is not null)
+                    _logger.LogWarning("Xóa {Type} của khóa {CourseId} trên Cloudinary thất bại: {Error}",
+                        type, trimmed, result.Error.Message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Lỗi khi xóa {Type} của khóa {CourseId} trên Cloudinary", type, trimmed);
+            }
+        }
+
+        try
+        {
+            await _cloudinary.DeleteFolderAsync(GetCloudinaryFolder(trimmed));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Không xóa được folder rỗng của khóa {CourseId}", trimmed);
+        }
+
+        await _context.CourseFiles.DeleteManyAsync(f => f.CourseId == trimmed);
+    }
+
+    private static LessonFileDto MapToLessonDto(CourseFile file) =>
+        new(
+            file.Id,
+            file.ObjectId,
+            file.FileName,
+            file.ResourceType,
+            file.ContentType,
+            file.FileSizeBytes,
+            file.UploadedAt,
+            file.ResourceType is "image" or "video" ? file.FileUrl : null,
+            IsOfficeFile(file.FileName) ? EnsureFileExtension(file.FileUrl, file.FileName) : null);
+
     /// <summary>Kiểm tra học viên đã đăng ký khóa học (CourseId nằm trong EnrolledCourseIds).</summary>
     private async Task<bool> IsStudentEnrolledAsync(string userId, string courseId)
     {
@@ -453,7 +582,7 @@ public class CourseFileService : ICourseFileService
                 UniqueFilename = false,
                 Overwrite = false
             }),
-            "video" => await _cloudinary.UploadAsync(new VideoUploadParams
+            "video" => await _cloudinary.UploadLargeAsync(new VideoUploadParams
             {
                 File = fileDescription,
                 Folder = folder,
