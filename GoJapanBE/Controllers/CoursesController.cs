@@ -75,10 +75,22 @@ public class CoursesController : ControllerBase
         return Ok(response);
     }
 
+    /// <summary>
+    /// Chi tiết khóa học — Admin xem mọi khóa; Student chỉ xem khóa đã đăng ký.
+    /// </summary>
     [HttpGet("{courseId}")]
-    [Authorize(Roles = Roles.Admin)]
+    [Authorize]
     public async Task<IActionResult> GetCourseDetail(string courseId)
     {
+        var userId = User.FindFirst("UserId")?.Value;
+        var role = User.FindFirst("Role")?.Value ?? string.Empty;
+
+        if (string.IsNullOrEmpty(userId))
+            return Unauthorized(new ApiErrorResponse("Token không hợp lệ."));
+
+        if (!await _courseService.CanAccessCourseAsync(courseId, userId, role))
+            return StatusCode(403, new ApiErrorResponse("Bạn không có quyền truy cập khóa học này."));
+
         var course = await _courseService.GetCourseDetailAsync(courseId);
         if (course is null)
             return NotFound(new ApiErrorResponse("Không tìm thấy khóa học."));
@@ -159,12 +171,7 @@ public class CoursesController : ControllerBase
             return StatusCode(403, new ApiErrorResponse("File không tồn tại hoặc bạn không có quyền truy cập."));
 
         var (stream, contentType, fileName) = result.Value;
-        //Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\""; //chứa ký tự tiếng Việt có dấu
-        //Fix
-        // Mã hóa tên file để tránh lỗi ký tự non-ASCII
-        var encodedFileName = Uri.EscapeDataString(fileName);
-        // Sử dụng filename*=UTF-8'' để trình duyệt hiểu đây là chuỗi đã mã hóa UTF-8
-        Response.Headers.ContentDisposition = $"inline; filename=\"{encodedFileName}\"; filename*=UTF-8''{encodedFileName}";
+        FileResponseHeaders.SetInline(Response, fileName);
         return File(stream!, contentType);
     }
 

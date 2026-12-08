@@ -16,8 +16,10 @@ public interface IUserService
     Task<List<CourseDetailResponse>> GetEnrolledCoursesAsync(string userId);
     Task RecordLoginAsync(string userId);
     Task SetOnlineStatusAsync(string userId, bool isOnline);
+    Task ResetAllOnlineStatusAsync();
     Task UpdateCurrentCourseIdAsync(string userId, string courseId);
     Task<UserProfileDto?> GetProfileAsync(string userId);
+    Task<(bool Success, string? Error)> ChangePasswordAsync(string userId, string currentPassword, string newPassword);
 }
 
 public class UserService : IUserService
@@ -184,8 +186,8 @@ public class UserService : IUserService
         var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
         var update = Builders<User>.Update
             .Inc(u => u.LoginCount, 1)
-            .Set(u => u.LastLoginAt, DateTime.UtcNow)
-            .Set(u => u.IsOnline, true);
+            .Set(u => u.LastLoginAt, DateTime.UtcNow);
+        // IsOnline KHÔNG gán ở đây — chỉ bật khi user thực sự kết nối SignalR (ChatHub)
 
         await _context.Users.UpdateOneAsync(filter, update);
     }
@@ -195,6 +197,17 @@ public class UserService : IUserService
         var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
         var update = Builders<User>.Update.Set(u => u.IsOnline, isOnline);
         await _context.Users.UpdateOneAsync(filter, update);
+    }
+
+    /// <summary>
+    /// Đưa toàn bộ user về Offline — gọi khi server khởi động,
+    /// vì lúc đó chưa có kết nối SignalR nào (dọn trạng thái kẹt do server tắt đột ngột).
+    /// </summary>
+    public async Task ResetAllOnlineStatusAsync()
+    {
+        var filter = Builders<User>.Filter.Eq(u => u.IsOnline, true);
+        var update = Builders<User>.Update.Set(u => u.IsOnline, false);
+        await _context.Users.UpdateManyAsync(filter, update);
     }
 
     public async Task UpdateCurrentCourseIdAsync(string userId, string courseId)
@@ -230,6 +243,31 @@ public class UserService : IUserService
             user.IsOnline,
             user.CurrentCourseId,
             courseTitle);
+    }
+
+    /// <summary>
+    /// Đổi mật khẩu cho user đang đăng nhập: kiểm tra mật khẩu hiện tại rồi lưu hash mật khẩu mới.
+    /// </summary>
+    public async Task<(bool Success, string? Error)> ChangePasswordAsync(string userId, string currentPassword, string newPassword)
+    {
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
+            return (false, "Mật khẩu mới phải có tối thiểu 6 ký tự.");
+
+        var user = await GetByIdAsync(userId);
+        if (user is null)
+            return (false, "Không tìm thấy người dùng.");
+
+        if (!BCrypt.Net.BCrypt.Verify(currentPassword, user.PasswordHash))
+            return (false, "Mật khẩu hiện tại không đúng.");
+
+        if (currentPassword == newPassword)
+            return (false, "Mật khẩu mới phải khác mật khẩu hiện tại.");
+
+        var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
+        var update = Builders<User>.Update.Set(u => u.PasswordHash, BCrypt.Net.BCrypt.HashPassword(newPassword));
+        await _context.Users.UpdateOneAsync(filter, update);
+
+        return (true, null);
     }
 
     public async Task<User?> GetByIdAsync(string userId)
@@ -311,5 +349,7 @@ public class UserService : IUserService
             course.Lessons
                 .OrderBy(l => l.Order)
                 .Select(l => new LessonDto(l.LessonId, l.Title, l.Content, l.Order))
-                .ToList());
+                .ToList(),
+            course.ImageBase64 ?? string.Empty,
+            course.SalePrice);
 }

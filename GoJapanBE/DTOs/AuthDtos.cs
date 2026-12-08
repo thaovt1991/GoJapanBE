@@ -16,6 +16,8 @@ public record RegisterResponse(string Message, bool RequiresOtpVerification, str
 
 public record LoginRequest(string Username, string Password);
 
+public record ChangePasswordRequest(string CurrentPassword, string NewPassword);
+
 public record PublicKeyResponse(string PublicKey);
 
 public record AuthResponse(string Token, string UserId, string Username, string Role);
@@ -47,7 +49,9 @@ public record CreateCourseRequest(
     string Lecturer,
     string Duration,
     decimal Price,
-    List<CreateLessonRequest> Lessons);
+    List<CreateLessonRequest> Lessons,
+    string? ImageBase64 = null,
+    decimal? SalePrice = null);
 
 public record CreateLessonRequest(string Title, string Content, int Order);
 
@@ -58,7 +62,9 @@ public record UpdateCourseRequest(
     string Duration,
     decimal Price,
     bool IsHidden,
-    List<UpdateLessonRequest> Lessons);
+    List<UpdateLessonRequest> Lessons,
+    string? ImageBase64 = null,
+    decimal? SalePrice = null);
 
 public record SetCourseVisibilityRequest(bool IsHidden);
 
@@ -73,7 +79,9 @@ public record CourseResponse(
     string Duration,
     decimal Price,
     bool IsHidden,
-    List<LessonSummaryDto> Lessons);
+    List<LessonSummaryDto> Lessons,
+    string ImageBase64 = "",
+    decimal? SalePrice = null);
 
 public record CourseDetailResponse(
     string CourseId,
@@ -84,6 +92,8 @@ public record CourseDetailResponse(
     string Duration,
     decimal Price,
     bool IsHidden,
-    List<LessonDto> Lessons);
+    List<LessonDto> Lessons,
+    string ImageBase64 = "",
+    decimal? SalePrice = null);
 
 public record ApiErrorResponse(string Message);

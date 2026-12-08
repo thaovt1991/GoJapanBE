@@ -14,6 +14,8 @@ public interface IMongoDbContext
     IMongoCollection<CourseRegistration> CourseRegistrations { get; }
     IMongoCollection<Quiz> Quizzes { get; }
     IMongoCollection<QuizAttempt> QuizAttempts { get; }
+    IMongoCollection<KnowledgePost> KnowledgePosts { get; }
+    IMongoCollection<KnowledgeComment> KnowledgeComments { get; }
 }
 
 public class MongoDbContext : IMongoDbContext
@@ -30,6 +32,8 @@ public class MongoDbContext : IMongoDbContext
         CourseRegistrations = database.GetCollection<CourseRegistration>("CourseRegistrations");
         Quizzes = database.GetCollection<Quiz>("Quizzes");
         QuizAttempts = database.GetCollection<QuizAttempt>("QuizAttempts");
+        KnowledgePosts = database.GetCollection<KnowledgePost>("KnowledgePosts");
+        KnowledgeComments = database.GetCollection<KnowledgeComment>("KnowledgeComments");
 
         // ── Unique index trên CourseId — đảm bảo mã khóa học Admin nhập không trùng ──
         var courseIdIndex = new CreateIndexModel<Course>(
@@ -78,6 +82,15 @@ public class MongoDbContext : IMongoDbContext
                 .Ascending(a => a.StartedAt));
 
         QuizAttempts.Indexes.CreateOne(attemptIndex);
+
+        // ── Kiến thức Nhật Bản: sắp xếp bài theo ngày tạo, bình luận theo bài ──
+        KnowledgePosts.Indexes.CreateOne(new CreateIndexModel<KnowledgePost>(
+            Builders<KnowledgePost>.IndexKeys.Descending(p => p.CreatedAt)));
+
+        KnowledgeComments.Indexes.CreateOne(new CreateIndexModel<KnowledgeComment>(
+            Builders<KnowledgeComment>.IndexKeys
+                .Ascending(c => c.PostId)
+                .Ascending(c => c.CreatedAt)));
     }
 
     public IMongoCollection<User> Users { get; }
@@ -88,4 +101,6 @@ public class MongoDbContext : IMongoDbContext
     public IMongoCollection<CourseRegistration> CourseRegistrations { get; }
     public IMongoCollection<Quiz> Quizzes { get; }
     public IMongoCollection<QuizAttempt> QuizAttempts { get; }
+    public IMongoCollection<KnowledgePost> KnowledgePosts { get; }
+    public IMongoCollection<KnowledgeComment> KnowledgeComments { get; }
 }

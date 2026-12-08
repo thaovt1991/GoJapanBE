@@ -85,7 +85,8 @@ public class RegistrationService : IRegistrationService
             UserFullName = user.FullName,
             CourseId = course.CourseId,
             CourseName = course.Title,
-            Price = course.Price,
+            Price = course.EffectivePrice,
+            OriginalPrice = course.Price,
             Status = RegistrationStatus.Pending,
             CreatedAt = DateTime.UtcNow
         };
@@ -109,7 +110,7 @@ public class RegistrationService : IRegistrationService
             user.FullName,
             course.Title,
             course.CourseId,
-            course.Price,
+            course.EffectivePrice,
             _appSettings.FrontendUrl));
 
         return (true, null, MapToDto(registration));
@@ -255,7 +256,7 @@ public class RegistrationService : IRegistrationService
 
     private static CourseRegistrationDto MapToDto(CourseRegistration r) =>
         new(r.Id, r.UserId, r.UserFullName, r.CourseId, r.CourseName, r.Price,
-            r.Status, r.CreatedAt, r.ApprovedAt);
+            r.Status, r.CreatedAt, r.ApprovedAt, r.OriginalPrice);
 
     private static string TruncateContent(string content, int maxLength = 120) =>
         content.Length <= maxLength ? content : content[..maxLength] + "…";

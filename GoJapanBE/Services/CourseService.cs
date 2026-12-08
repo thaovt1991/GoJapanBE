@@ -1,6 +1,7 @@
 using GoJapanBE.Constants;
 using GoJapanBE.DTOs;
 using GoJapanBE.Models;
+using System.Text.RegularExpressions;
 using MongoDB.Driver;
 
 namespace GoJapanBE.Services;
@@ -16,6 +17,7 @@ public interface ICourseService
         string courseId, bool isHidden);
     Task<(bool Success, string? Error)> DeleteCourseAsync(string courseId);
     Task<List<LessonDto>?> GetLessonsWithContentAsync(string courseId, string userId, string role);
+    Task<bool> CanAccessCourseAsync(string courseId, string userId, string role);
 }
 
 public class CourseService : ICourseService
@@ -42,6 +44,14 @@ public class CourseService : ICourseService
         if (duplicate)
             return (false, $"Mã khóa học '{courseId}' đã tồn tại. Vui lòng chọn mã khác.", null);
 
+        var (imageOk, imageError, image) = NormalizeImage(request.ImageBase64);
+        if (!imageOk)
+            return (false, imageError, null);
+
+        var priceError = ValidatePrices(request.Price, request.SalePrice);
+        if (priceError is not null)
+            return (false, priceError, null);
+
         var course = new Course
         {
             CourseId = courseId,
@@ -50,6 +60,8 @@ public class CourseService : ICourseService
             Lecturer = request.Lecturer,
             Duration = request.Duration,
             Price = request.Price,
+            SalePrice = request.SalePrice,
+            ImageBase64 = image,
             Lessons = request.Lessons
                 .Select(l => new Lesson
                 {
@@ -134,6 +146,14 @@ public class CourseService : ICourseService
         if (request.Lessons is null || request.Lessons.Count == 0)
             return (false, "Khóa học phải có ít nhất một bài học.", null);
 
+        var (imageOk, imageError, image) = NormalizeImage(request.ImageBase64);
+        if (!imageOk)
+            return (false, imageError, null);
+
+        var priceError = ValidatePrices(request.Price, request.SalePrice);
+        if (priceError is not null)
+            return (false, priceError, null);
+
         var course = await _context.Courses
             .Find(c => c.CourseId == courseId.Trim())
             .FirstOrDefaultAsync();
@@ -163,7 +183,9 @@ public class CourseService : ICourseService
             .Set(c => c.Lecturer, request.Lecturer.Trim())
             .Set(c => c.Duration, request.Duration.Trim())
             .Set(c => c.Price, request.Price)
+            .Set(c => c.SalePrice, request.SalePrice)
             .Set(c => c.IsHidden, request.IsHidden)
+            .Set(c => c.ImageBase64, image)
             .Set(c => c.Lessons, updatedLessons);
 
         await _context.Courses.UpdateOneAsync(filter, update);
@@ -173,7 +195,9 @@ public class CourseService : ICourseService
         course.Lecturer = request.Lecturer.Trim();
         course.Duration = request.Duration.Trim();
         course.Price = request.Price;
+        course.SalePrice = request.SalePrice;
         course.IsHidden = request.IsHidden;
+        course.ImageBase64 = image;
         course.Lessons = updatedLessons;
 
         return (true, null, MapToDetailResponse(course));
@@ -235,6 +259,22 @@ public class CourseService : ICourseService
     }
 
     /// <param name="courseId">Mã khóa học do Admin nhập (Course.CourseId), không phải MongoDB _id.</param>
+    /// <summary>
+    /// Kiểm tra quyền xem chi tiết khóa học: Admin xem mọi khóa, Student chỉ xem khóa đã đăng ký.
+    /// </summary>
+    public async Task<bool> CanAccessCourseAsync(string courseId, string userId, string role)
+    {
+        if (role == Roles.Admin)
+            return true;
+
+        if (role != Roles.Student || string.IsNullOrEmpty(userId))
+            return false;
+
+        var user = await _context.Users.Find(u => u.Id == userId).FirstOrDefaultAsync();
+        // EnrolledCourseIds lưu mã CourseId (không phải _id)
+        return user is not null && user.EnrolledCourseIds.Contains(courseId.Trim());
+    }
+
     public async Task<List<LessonDto>?> GetLessonsWithContentAsync(string courseId, string userId, string role)
     {
         if (role == Roles.Student)
@@ -272,7 +312,9 @@ public class CourseService : ICourseService
             course.Lessons
                 .OrderBy(l => l.Order)
                 .Select(l => new LessonSummaryDto(l.LessonId, l.Title, l.Order))
-                .ToList());
+                .ToList(),
+            course.ImageBase64 ?? string.Empty,
+            course.SalePrice);
 
     private static CourseDetailResponse MapToDetailResponse(Course course) =>
         new(
@@ -287,5 +329,47 @@ public class CourseService : ICourseService
             course.Lessons
                 .OrderBy(l => l.Order)
                 .Select(l => new LessonDto(l.LessonId, l.Title, l.Content, l.Order))
-                .ToList());
+                .ToList(),
+            course.ImageBase64 ?? string.Empty,
+            course.SalePrice);
+
+    /// <summary>Giá gốc ≥ 0; giá khuyến mãi (nếu có) phải ≥ 0 và nhỏ hơn giá gốc.</summary>
+    private static string? ValidatePrices(decimal price, decimal? salePrice)
+    {
+        if (price < 0)
+            return "Giá gốc không được âm.";
+        if (salePrice is { } sale && (sale < 0 || sale >= price))
+            return "Giá khuyến mãi phải lớn hơn hoặc bằng 0 và nhỏ hơn giá gốc.";
+        return null;
+    }
+
+    // ── Ảnh đại diện khóa học (data URL base64) ──
+    private const int MaxImageBytes = 1024 * 1024; // 1 MB sau khi giải mã
+    private static readonly Regex ImageDataUrlRegex =
+        new(@"^data:image/(jpeg|png|webp);base64,(?<data>[A-Za-z0-9+/=]+)$", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Kiểm tra ảnh base64: null/rỗng = không có ảnh; ngược lại phải là data URL jpeg/png/webp, tối đa 1 MB.
+    /// </summary>
+    private static (bool Ok, string? Error, string Image) NormalizeImage(string? imageBase64)
+    {
+        if (string.IsNullOrWhiteSpace(imageBase64))
+            return (true, null, string.Empty);
+
+        var value = imageBase64.Trim();
+        var match = ImageDataUrlRegex.Match(value);
+        if (!match.Success)
+            return (false, "Ảnh đại diện không hợp lệ. Chỉ chấp nhận JPG, PNG hoặc WEBP.", string.Empty);
+
+        var data = match.Groups["data"].Value;
+        var padding = data.EndsWith("==") ? 2 : data.EndsWith('=') ? 1 : 0;
+        var byteLength = data.Length / 4 * 3 - padding;
+        if (byteLength > MaxImageBytes)
+            return (false, "Ảnh đại diện vượt quá 1 MB. Vui lòng chọn ảnh nhỏ hơn.", string.Empty);
+
+        if (!Convert.TryFromBase64String(data, new byte[byteLength + 3], out _))
+            return (false, "Dữ liệu ảnh base64 bị lỗi.", string.Empty);
+
+        return (true, null, value);
+    }
 }

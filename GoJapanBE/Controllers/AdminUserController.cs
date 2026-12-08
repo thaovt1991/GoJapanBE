@@ -17,11 +17,13 @@ public class AdminUserController : ControllerBase
 {
     private readonly IAdminUserService _adminUserService;
     private readonly IQuizService _quizService;
+    private readonly IRsaService _rsaService;
 
-    public AdminUserController(IAdminUserService adminUserService, IQuizService quizService)
+    public AdminUserController(IAdminUserService adminUserService, IQuizService quizService, IRsaService rsaService)
     {
         _adminUserService = adminUserService;
         _quizService = quizService;
+        _rsaService = rsaService;
     }
 
     /// <summary>
@@ -82,6 +84,30 @@ public class AdminUserController : ControllerBase
             return BadRequest(new ApiErrorResponse(error!));
 
         return Ok(new { message = "Cập nhật trạng thái tài khoản thành công." });
+    }
+
+    /// <summary>
+    /// PATCH /api/admin/students/{id}/reset-password
+    /// Admin đặt lại mật khẩu cho học viên. Body: { "newPassword": "<RSA encrypted>" }
+    /// </summary>
+    [HttpPatch("{id}/reset-password")]
+    public async Task<IActionResult> ResetPassword(string id, [FromBody] ResetStudentPasswordRequest request)
+    {
+        string newPassword;
+        try
+        {
+            newPassword = _rsaService.Decrypt(request.NewPassword);
+        }
+        catch
+        {
+            return BadRequest(new ApiErrorResponse("Không thể giải mã mật khẩu."));
+        }
+
+        var (success, error) = await _adminUserService.ResetPasswordAsync(id, newPassword);
+        if (!success)
+            return BadRequest(new ApiErrorResponse(error!));
+
+        return Ok(new { message = "Đặt lại mật khẩu thành công." });
     }
 
     /// <summary>

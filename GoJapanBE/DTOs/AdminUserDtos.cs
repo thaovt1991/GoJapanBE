@@ -35,7 +35,8 @@ public record EnrolledCourseSummaryDto(
     string Title,
     string Lecturer,
     string Duration,
-    decimal Price);
+    decimal Price,
+    decimal? SalePrice = null);
 
 /// <summary>Chi tiết đầy đủ một học viên kèm danh sách khóa học và tiến độ học tập.</summary>
 public record StudentDetailDto(
@@ -71,3 +72,6 @@ public record ToggleStudentStatusRequest(string Action);
 
 /// <summary>Payload gán khóa học cho học viên từ phía Admin.</summary>
 public record AssignCourseRequest(string CourseId);
+
+/// <summary>Admin đặt lại mật khẩu cho học viên — NewPassword đã mã hóa RSA từ Frontend.</summary>
+public record ResetStudentPasswordRequest(string NewPassword);

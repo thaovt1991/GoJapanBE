@@ -13,6 +13,7 @@ public interface IAdminUserService
     Task<(bool Success, string? Error)> UpdateStudentAsync(string studentId, UpdateStudentRequest request);
     Task<(bool Success, string? Error)> ToggleStatusAsync(string studentId, ToggleStudentStatusRequest request);
     Task<(bool Success, string? Error)> AssignCourseAsync(string studentId, AssignCourseRequest request);
+    Task<(bool Success, string? Error)> ResetPasswordAsync(string studentId, string newPassword);
 }
 
 public class AdminUserService : IAdminUserService
@@ -164,7 +165,8 @@ public class AdminUserService : IAdminUserService
                         doc.Contains("Title") ? doc["Title"].AsString : string.Empty,
                         doc.Contains("Lecturer") ? doc["Lecturer"].AsString : string.Empty,
                         doc.Contains("Duration") ? doc["Duration"].AsString : string.Empty,
-                        doc.Contains("Price") ? doc["Price"].ToDecimal() : 0m);
+                        doc.Contains("Price") ? doc["Price"].ToDecimal() : 0m,
+                        doc.Contains("SalePrice") && doc["SalePrice"].IsNumeric ? doc["SalePrice"].ToDecimal() : null);
                 })
                 .ToList()
             : [];
@@ -347,6 +349,26 @@ public class AdminUserService : IAdminUserService
         return result.IsAcknowledged
             ? (true, null)
             : (false, "Không thể gán khóa học.");
+    }
+
+    /// <summary>Admin đặt lại mật khẩu cho học viên (lưu BCrypt hash của mật khẩu mới).</summary>
+    public async Task<(bool Success, string? Error)> ResetPasswordAsync(string studentId, string newPassword)
+    {
+        if (string.IsNullOrWhiteSpace(studentId) || !ObjectId.TryParse(studentId, out _))
+            return (false, "Id học viên không hợp lệ.");
+
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
+            return (false, "Mật khẩu mới phải có tối thiểu 6 ký tự.");
+
+        var student = await FindStudentAsync(studentId);
+        if (student is null)
+            return (false, "Không tìm thấy học viên.");
+
+        var filter = Builders<User>.Filter.Eq(u => u.Id, studentId);
+        var update = Builders<User>.Update.Set(u => u.PasswordHash, BCrypt.Net.BCrypt.HashPassword(newPassword));
+        await _context.Users.UpdateOneAsync(filter, update);
+
+        return (true, null);
     }
 
     /// <summary>Tìm học viên theo Id, chỉ trả về nếu Role = Student.</summary>

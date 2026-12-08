@@ -21,7 +21,11 @@ public class CourseRegistration
 
     public string CourseName { get; set; } = string.Empty;
 
+    /// <summary>Giá học viên thực trả (giá khuyến mãi nếu có) tại thời điểm đăng ký.</summary>
     public decimal Price { get; set; }
+
+    /// <summary>Giá gốc khóa học tại thời điểm đăng ký (null với đơn cũ).</summary>
+    public decimal? OriginalPrice { get; set; }
 
     /// <summary>Pending | Approved | Rejected</summary>
     public string Status { get; set; } = Constants.RegistrationStatus.Pending;

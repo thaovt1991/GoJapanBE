@@ -57,13 +57,20 @@ builder.Services.AddScoped<IProgressService, ProgressService>();
 builder.Services.AddScoped<IRegistrationService, RegistrationService>();
 builder.Services.AddScoped<IQuizService, QuizService>();
 builder.Services.AddScoped<IChatService, ChatService>();
+builder.Services.AddScoped<IKnowledgeService, KnowledgeService>();
 builder.Services.AddSingleton<IEmailService, SmtpEmailService>();
 builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddSingleton<IRsaService, RsaService>();
 
-builder.Services.AddSignalR();
+builder.Services.AddSignalR(options =>
+{
+    // Client ping mỗi 15s; quá 30s không nhận tín hiệu → coi như mất kết nối (Offline)
+    options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+    options.ClientTimeoutInterval = TimeSpan.FromSeconds(30);
+});
 builder.Services.AddSingleton<IUserIdProvider, NameIdentifierUserIdProvider>();
+builder.Services.AddSingleton<PresenceTracker>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
@@ -142,6 +149,13 @@ builder.Services.AddCors(options =>
 var app = builder.Build();
 
 await DataSeeder.SeedAdminAsync(app.Services);
+
+// Server vừa khởi động → chưa có kết nối SignalR nào → đưa mọi user về Offline
+using (var scope = app.Services.CreateScope())
+{
+    var userService = scope.ServiceProvider.GetRequiredService<IUserService>();
+    await userService.ResetAllOnlineStatusAsync();
+}
 
 if (app.Environment.IsDevelopment())
 {

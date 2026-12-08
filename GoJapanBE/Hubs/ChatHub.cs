@@ -12,11 +12,13 @@ public class ChatHub : Hub
 {
     private readonly IChatService _chatService;
     private readonly IUserService _userService;
+    private readonly PresenceTracker _presence;
 
-    public ChatHub(IChatService chatService, IUserService userService)
+    public ChatHub(IChatService chatService, IUserService userService, PresenceTracker presence)
     {
         _chatService = chatService;
         _userService = userService;
+        _presence = presence;
     }
 
     public override async Task OnConnectedAsync()
@@ -24,8 +26,6 @@ public class ChatHub : Hub
         var userId = GetCurrentUserId();
         if (!string.IsNullOrEmpty(userId))
         {
-            await _userService.SetOnlineStatusAsync(userId, true);
-
             var role = Context.User?.FindFirst("Role")?.Value;
 
             // ── Admin kết nối → tự động vào nhóm AdminGroup để nhận thông báo tập trung ──
@@ -33,19 +33,11 @@ public class ChatHub : Hub
             {
                 await Groups.AddToGroupAsync(Context.ConnectionId, ChatConstants.AdminGroup);
             }
-            else if (role != Roles.Admin)
+
+            // Chỉ cập nhật Online khi đây là kết nối ĐẦU TIÊN của user (mở thêm tab không cần báo lại)
+            if (_presence.UserConnected(userId, Context.ConnectionId))
             {
-                var user = await _userService.GetByIdAsync(userId);
-                var adminId = await _chatService.GetAdminIdAsync();
-                if (!string.IsNullOrEmpty(adminId))
-                {
-                    await Clients.User(adminId).SendAsync("UserOnlineStatusChanged", new
-                    {
-                        userId,
-                        isOnline = true,
-                        fullName = user?.FullName ?? user?.Username ?? userId
-                    });
-                }
+                await UpdatePresenceAsync(userId, role);
             }
         }
 
@@ -64,25 +56,38 @@ public class ChatHub : Hub
                 await Groups.RemoveFromGroupAsync(Context.ConnectionId, ChatConstants.AdminGroup);
             }
 
-            await _userService.SetOnlineStatusAsync(userId, false);
-
-            if (role != Roles.Admin)
+            // Chỉ chuyển Offline khi user không còn kết nối nào (đã đóng hết tab)
+            if (_presence.UserDisconnected(userId, Context.ConnectionId))
             {
-                var user = await _userService.GetByIdAsync(userId);
-                var adminId = await _chatService.GetAdminIdAsync();
-                if (!string.IsNullOrEmpty(adminId))
-                {
-                    await Clients.User(adminId).SendAsync("UserOnlineStatusChanged", new
-                    {
-                        userId,
-                        isOnline = false,
-                        fullName = user?.FullName ?? user?.Username ?? userId
-                    });
-                }
+                await UpdatePresenceAsync(userId, role);
             }
         }
 
         await base.OnDisconnectedAsync(exception);
+    }
+
+    /// <summary>
+    /// Ghi trạng thái Online/Offline hiện tại (lấy từ PresenceTracker để tránh ghi sai thứ tự
+    /// khi connect/disconnect xảy ra gần nhau) và báo cho Admin nếu là học viên.
+    /// </summary>
+    private async Task UpdatePresenceAsync(string userId, string? role)
+    {
+        var isOnline = _presence.IsOnline(userId);
+        await _userService.SetOnlineStatusAsync(userId, isOnline);
+
+        if (role == Roles.Admin) return;
+
+        var user = await _userService.GetByIdAsync(userId);
+        var adminId = await _chatService.GetAdminIdAsync();
+        if (!string.IsNullOrEmpty(adminId))
+        {
+            await Clients.User(adminId).SendAsync("UserOnlineStatusChanged", new
+            {
+                userId,
+                isOnline,
+                fullName = user?.FullName ?? user?.Username ?? userId
+            });
+        }
     }
 
     public async Task SendMessage(string receiverId, string content)

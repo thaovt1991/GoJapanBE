@@ -103,4 +103,34 @@ public class AuthController : ControllerBase
         var token = _jwtTokenService.GenerateToken(user);
         return Ok(new AuthResponse(token, user.Id, user.Username, user.Role));
     }
+
+    /// <summary>
+    /// Đổi mật khẩu cho user đang đăng nhập. Cả 2 mật khẩu được mã hóa RSA từ Frontend.
+    /// </summary>
+    [HttpPost("change-password")]
+    [Authorize]
+    public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest request)
+    {
+        var userId = User.FindFirst("UserId")?.Value;
+        if (string.IsNullOrEmpty(userId))
+            return Unauthorized(new ApiErrorResponse("Token không hợp lệ."));
+
+        string currentPassword;
+        string newPassword;
+        try
+        {
+            currentPassword = _rsaService.Decrypt(request.CurrentPassword);
+            newPassword = _rsaService.Decrypt(request.NewPassword);
+        }
+        catch
+        {
+            return BadRequest(new ApiErrorResponse("Không thể giải mã mật khẩu."));
+        }
+
+        var (success, error) = await _userService.ChangePasswordAsync(userId, currentPassword, newPassword);
+        if (!success)
+            return BadRequest(new ApiErrorResponse(error!));
+
+        return Ok(new { message = "Đổi mật khẩu thành công. Vui lòng đăng nhập lại." });
+    }
 }

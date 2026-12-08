@@ -38,7 +38,7 @@ public class FilesController : ControllerBase
             return NotFound(new ApiErrorResponse("Không thể mở file."));
 
         var (stream, contentType, fileName) = result.Value;
-        Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\"";
+        FileResponseHeaders.SetInline(Response, fileName);
         return File(stream!, contentType);
     }
 }

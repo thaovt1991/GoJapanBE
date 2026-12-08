@@ -9,7 +9,8 @@ public record CourseRegistrationDto(
     decimal Price,
     string Status,
     DateTime CreatedAt,
-    DateTime? ApprovedAt);
+    DateTime? ApprovedAt,
+    decimal? OriginalPrice = null);
 
 public record StudentRegistrationSummaryDto(
     string CourseId,
