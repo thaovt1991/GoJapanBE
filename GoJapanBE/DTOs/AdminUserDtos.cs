@@ -29,6 +29,23 @@ public record StudentSummaryDto(
     int EnrolledCourseCount,
     DateTime CreatedAt);
 
+/// <summary>Tham số truy vấn danh sách tài khoản đã xóa mềm.</summary>
+public record DeletedStudentListQuery(
+    int PageNumber = 1,
+    int PageSize = 10,
+    string? SearchTerm = null);
+
+/// <summary>Dòng tài khoản đã xóa mềm — PermanentDeleteAt = DeletedAt + 30 ngày.</summary>
+public record DeletedStudentSummaryDto(
+    string Id,
+    string Username,
+    string FullName,
+    string Email,
+    string PhoneNumber,
+    int EnrolledCourseCount,
+    DateTime DeletedAt,
+    DateTime PermanentDeleteAt);
+
 /// <summary>Khóa học đã đăng ký (tóm tắt) trong chi tiết học viên.</summary>
 public record EnrolledCourseSummaryDto(
     string CourseId,

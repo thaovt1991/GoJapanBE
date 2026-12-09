@@ -162,7 +162,8 @@ public class UserService : IUserService
             .Find(u => u.Username == request.Username)
             .FirstOrDefaultAsync();
 
-        if (user is null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
+        // Tài khoản đã xóa mềm → coi như không tồn tại (không lộ thông tin tài khoản)
+        if (user is null || user.DeletedAt is not null || !BCrypt.Net.BCrypt.Verify(request.Password, user.PasswordHash))
             return (false, "Username hoặc mật khẩu không đúng.", null);
 
         // Chặn đăng nhập nếu Admin đã khóa tài khoản

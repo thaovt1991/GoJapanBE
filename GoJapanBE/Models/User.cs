@@ -66,4 +66,12 @@ public class User
     public bool IsOnline { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    /// <summary>
+    /// Thời điểm Admin xóa mềm tài khoản. null = đang hoạt động.
+    /// Tài khoản đã xóa mềm không đăng nhập được, nằm trong danh sách "Đã xóa"
+    /// và bị job <c>DeletedStudentPurgeService</c> xóa vĩnh viễn sau 30 ngày.
+    /// Document cũ không có field này → deserialize thành null (không cần migration).
+    /// </summary>
+    public DateTime? DeletedAt { get; set; }
 }

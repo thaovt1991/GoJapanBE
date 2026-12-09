@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using MongoDB.Driver;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -62,6 +63,7 @@ builder.Services.AddScoped<ILiveSessionService, LiveSessionService>();
 builder.Services.AddHostedService<KnowledgeMediaCleanupService>();
 builder.Services.AddScoped<ILessonContentImageService, LessonContentImageService>();
 builder.Services.AddHostedService<LessonContentImageCleanupService>();
+builder.Services.AddHostedService<DeletedStudentPurgeService>();
 builder.Services.AddSingleton<IEmailService, SmtpEmailService>();
 builder.Services.AddScoped<IOtpService, OtpService>();
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
@@ -104,6 +106,26 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     context.Token = accessToken;
                 }
                 return Task.CompletedTask;
+            },
+            // Token hợp lệ về chữ ký nhưng tài khoản đã bị xóa / xóa mềm / khóa → từ chối (401),
+            // để học viên bị đăng xuất ngay thay vì dùng tiếp token cũ đến khi hết hạn.
+            OnTokenValidated = async context =>
+            {
+                var userId = context.Principal?.FindFirst("UserId")?.Value;
+                if (string.IsNullOrEmpty(userId))
+                {
+                    context.Fail("Token không có UserId.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<IMongoDbContext>();
+                var status = await db.Users
+                    .Find(u => u.Id == userId)
+                    .Project(u => new { u.IsLocked, u.DeletedAt })
+                    .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+
+                if (status is null || status.DeletedAt is not null || status.IsLocked)
+                    context.Fail("Tài khoản không còn hoạt động.");
             }
         };
     });
