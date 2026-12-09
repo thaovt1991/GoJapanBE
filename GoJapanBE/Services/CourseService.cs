@@ -70,7 +70,8 @@ public class CourseService : ICourseService
                     LessonId = Guid.NewGuid().ToString(),
                     Title = l.Title,
                     Content = l.Content,
-                    Order = l.Order
+                    Order = l.Order,
+                    Vocabularies = LessonMapping.ToVocabularies(l.Vocabularies)
                 })
                 .OrderBy(l => l.Order)
                 .ToList()
@@ -117,7 +118,27 @@ public class CourseService : ICourseService
         }
 
         var courses = await _context.Courses.Find(filter).ToListAsync();
-        return courses.Select(MapToSummaryResponse).ToList();
+        var result = courses.Select(MapToSummaryResponse).ToList();
+
+        // ── Admin: kèm số học viên đã đăng ký từng khóa (đếm từ mảng EnrolledCourseIds) ──
+        if (role == Roles.Admin)
+        {
+            var enrolledLists = await _context.Users
+                .Find(Builders<User>.Filter.SizeGt(u => u.EnrolledCourseIds, 0))
+                .Project(u => u.EnrolledCourseIds)
+                .ToListAsync();
+
+            var counts = enrolledLists
+                .SelectMany(ids => ids.Distinct())
+                .GroupBy(id => id)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            result = result
+                .Select(c => c with { EnrolledCount = counts.GetValueOrDefault(c.CourseId) })
+                .ToList();
+        }
+
+        return result;
     }
 
     public async Task<CourseDetailResponse?> GetCourseDetailAsync(string courseId)
@@ -173,7 +194,8 @@ public class CourseService : ICourseService
                     : l.LessonId.Trim(),
                 Title = l.Title.Trim(),
                 Content = l.Content.Trim(),
-                Order = l.Order
+                Order = l.Order,
+                Vocabularies = LessonMapping.ToVocabularies(l.Vocabularies)
             })
             .OrderBy(l => l.Order)
             .ToList();
@@ -252,6 +274,7 @@ public class CourseService : ICourseService
         await _courseFileService.DeleteAllCourseFilesAsync(id);
         await _context.LearningProgresses.DeleteManyAsync(p => p.CourseId == id);
         await _context.CourseRegistrations.DeleteManyAsync(r => r.CourseId == id);
+        await _context.LiveSessions.DeleteManyAsync(s => s.CourseId == id);
 
         // Gỡ CourseId khỏi danh sách đăng ký của học viên
         var usersWithCourse = await _context.Users
@@ -307,7 +330,7 @@ public class CourseService : ICourseService
 
         return course.Lessons
             .OrderBy(l => l.Order)
-            .Select(l => new LessonDto(l.LessonId, l.Title, l.Content, l.Order))
+            .Select(l => l.ToDto())
             .ToList();
     }
 
@@ -340,7 +363,7 @@ public class CourseService : ICourseService
             course.IsHidden,
             course.Lessons
                 .OrderBy(l => l.Order)
-                .Select(l => new LessonDto(l.LessonId, l.Title, l.Content, l.Order))
+                .Select(l => l.ToDto())
                 .ToList(),
             course.ImageBase64 ?? string.Empty,
             course.SalePrice);

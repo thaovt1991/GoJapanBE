@@ -16,6 +16,7 @@ public interface IMongoDbContext
     IMongoCollection<QuizAttempt> QuizAttempts { get; }
     IMongoCollection<KnowledgePost> KnowledgePosts { get; }
     IMongoCollection<KnowledgeComment> KnowledgeComments { get; }
+    IMongoCollection<LiveSession> LiveSessions { get; }
 }
 
 public class MongoDbContext : IMongoDbContext
@@ -34,6 +35,7 @@ public class MongoDbContext : IMongoDbContext
         QuizAttempts = database.GetCollection<QuizAttempt>("QuizAttempts");
         KnowledgePosts = database.GetCollection<KnowledgePost>("KnowledgePosts");
         KnowledgeComments = database.GetCollection<KnowledgeComment>("KnowledgeComments");
+        LiveSessions = database.GetCollection<LiveSession>("LiveSessions");
 
         // ── Unique index trên CourseId — đảm bảo mã khóa học Admin nhập không trùng ──
         var courseIdIndex = new CreateIndexModel<Course>(
@@ -91,6 +93,15 @@ public class MongoDbContext : IMongoDbContext
             Builders<KnowledgeComment>.IndexKeys
                 .Ascending(c => c.PostId)
                 .Ascending(c => c.CreatedAt)));
+
+        // ── Lịch học live: tra cứu theo khóa + thời gian, và theo học viên đã đăng ký ──
+        LiveSessions.Indexes.CreateOne(new CreateIndexModel<LiveSession>(
+            Builders<LiveSession>.IndexKeys
+                .Ascending(s => s.CourseId)
+                .Ascending(s => s.StartAt)));
+
+        LiveSessions.Indexes.CreateOne(new CreateIndexModel<LiveSession>(
+            Builders<LiveSession>.IndexKeys.Ascending("Attendees.UserId")));
     }
 
     public IMongoCollection<User> Users { get; }
@@ -103,4 +114,5 @@ public class MongoDbContext : IMongoDbContext
     public IMongoCollection<QuizAttempt> QuizAttempts { get; }
     public IMongoCollection<KnowledgePost> KnowledgePosts { get; }
     public IMongoCollection<KnowledgeComment> KnowledgeComments { get; }
+    public IMongoCollection<LiveSession> LiveSessions { get; }
 }

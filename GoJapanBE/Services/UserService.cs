@@ -348,7 +348,7 @@ public class UserService : IUserService
             course.IsHidden,
             course.Lessons
                 .OrderBy(l => l.Order)
-                .Select(l => new LessonDto(l.LessonId, l.Title, l.Content, l.Order))
+                .Select(l => l.ToDto())
                 .ToList(),
             course.ImageBase64 ?? string.Empty,
             course.SalePrice);

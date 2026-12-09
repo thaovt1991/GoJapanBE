@@ -1,3 +1,5 @@
+using GoJapanBE.Models;
+
 namespace GoJapanBE.DTOs;
 
 public record RegisterRequest(
@@ -38,7 +40,30 @@ public record UpdateCurrentCourseRequest(string CourseId);
 
 public record EnrollRequest(string CourseId);
 
-public record LessonDto(string LessonId, string Title, string Content, int Order);
+public record LessonVocabularyDto(string Word, string Reading, string Meaning);
+
+public record LessonDto(string LessonId, string Title, string Content, int Order, List<LessonVocabularyDto> Vocabularies);
+
+public static class LessonMapping
+{
+    public static LessonDto ToDto(this Lesson lesson) =>
+        new(lesson.LessonId, lesson.Title, lesson.Content, lesson.Order,
+            (lesson.Vocabularies ?? [])
+                .Select(v => new LessonVocabularyDto(v.Word, v.Reading, v.Meaning))
+                .ToList());
+
+    /// <summary>Cắt khoảng trắng, bỏ dòng không có Từ.</summary>
+    public static List<LessonVocabulary> ToVocabularies(List<LessonVocabularyDto>? items) =>
+        (items ?? [])
+            .Where(v => !string.IsNullOrWhiteSpace(v.Word))
+            .Select(v => new LessonVocabulary
+            {
+                Word = v.Word.Trim(),
+                Reading = (v.Reading ?? string.Empty).Trim(),
+                Meaning = (v.Meaning ?? string.Empty).Trim()
+            })
+            .ToList();
+}
 
 public record LessonSummaryDto(string LessonId, string Title, int Order);
 
@@ -53,7 +78,7 @@ public record CreateCourseRequest(
     string? ImageBase64 = null,
     decimal? SalePrice = null);
 
-public record CreateLessonRequest(string Title, string Content, int Order);
+public record CreateLessonRequest(string Title, string Content, int Order, List<LessonVocabularyDto>? Vocabularies = null);
 
 public record UpdateCourseRequest(
     string Title,
@@ -68,7 +93,7 @@ public record UpdateCourseRequest(
 
 public record SetCourseVisibilityRequest(bool IsHidden);
 
-public record UpdateLessonRequest(string? LessonId, string Title, string Content, int Order);
+public record UpdateLessonRequest(string? LessonId, string Title, string Content, int Order, List<LessonVocabularyDto>? Vocabularies = null);
 
 public record CourseResponse(
     string CourseId,
@@ -81,7 +106,8 @@ public record CourseResponse(
     bool IsHidden,
     List<LessonSummaryDto> Lessons,
     string ImageBase64 = "",
-    decimal? SalePrice = null);
+    decimal? SalePrice = null,
+    int? EnrolledCount = null); // Số học viên đã đăng ký — chỉ trả cho Admin, null với khách / học viên
 
 public record CourseDetailResponse(
     string CourseId,
