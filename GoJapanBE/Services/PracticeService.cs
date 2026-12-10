@@ -1,0 +1,355 @@
+using GoJapanBE.Constants;
+using GoJapanBE.DTOs;
+using GoJapanBE.Models;
+using MongoDB.Driver;
+
+namespace GoJapanBE.Services;
+
+/// <summary>Luyện nghe + Luyện Kanji theo khóa học.</summary>
+public interface IPracticeService
+{
+    // ── Luyện nghe: Admin ──
+    Task<List<ListeningExerciseDto>> ListAdminListeningAsync(string courseId);
+    Task<ListeningExerciseDto?> GetAdminListeningAsync(string courseId, string id);
+    Task<(bool Success, string? Error, ListeningExerciseDto? Response)> CreateListeningAsync(string courseId, UpsertListeningRequest request);
+    Task<(bool Success, string? Error, ListeningExerciseDto? Response)> UpdateListeningAsync(string courseId, string id, UpsertListeningRequest request);
+    Task<(bool Success, string? Error)> DeleteListeningAsync(string courseId, string id);
+
+    // ── Luyện nghe: học viên (chỉ bài đã công bố) ──
+    Task<(bool Success, string? Error, List<ListeningExerciseDto>? Items)> ListStudentListeningAsync(string courseId, string userId, string role);
+
+    // ── Kanji: Admin ──
+    Task<List<KanjiItemDto>> ListAdminKanjiAsync(string courseId);
+    Task<(bool Success, string? Error, KanjiItemDto? Response)> CreateKanjiAsync(string courseId, UpsertKanjiRequest request);
+    Task<(bool Success, string? Error, KanjiItemDto? Response)> UpdateKanjiAsync(string courseId, string id, UpsertKanjiRequest request);
+    Task<(bool Success, string? Error)> DeleteKanjiAsync(string courseId, string id);
+    Task<(bool Success, string? Error, long Deleted)> DeleteManyKanjiAsync(string courseId, List<string> ids);
+
+    // ── Kanji: học viên ──
+    Task<(bool Success, string? Error, List<KanjiItemDto>? Items)> ListStudentKanjiAsync(string courseId, string userId, string role);
+}
+
+public class PracticeService : IPracticeService
+{
+    private const int MaxTextLength = 20_000;
+
+    private readonly IMongoDbContext _context;
+
+    public PracticeService(IMongoDbContext context)
+    {
+        _context = context;
+    }
+
+    // ════════════════════ Luyện nghe ════════════════════
+
+    public async Task<List<ListeningExerciseDto>> ListAdminListeningAsync(string courseId)
+    {
+        var items = await _context.ListeningExercises
+            .Find(x => x.CourseId == courseId)
+            .SortBy(x => x.Order).ThenBy(x => x.CreatedAt)
+            .ToListAsync();
+        return items.Select(MapListening).ToList();
+    }
+
+    public async Task<ListeningExerciseDto?> GetAdminListeningAsync(string courseId, string id)
+    {
+        var item = await FindListeningAsync(courseId, id);
+        return item is null ? null : MapListening(item);
+    }
+
+    public async Task<(bool Success, string? Error, ListeningExerciseDto? Response)> CreateListeningAsync(
+        string courseId, UpsertListeningRequest request)
+    {
+        if (!await CourseExistsAsync(courseId))
+            return (false, "Không tìm thấy khóa học.", null);
+
+        var (error, questions) = ValidateListening(request);
+        if (error is not null) return (false, error, null);
+
+        var item = new ListeningExercise
+        {
+            CourseId = courseId,
+            CreatedAt = DateTime.UtcNow
+        };
+        ApplyListening(item, request, questions!);
+
+        await _context.ListeningExercises.InsertOneAsync(item);
+        return (true, null, MapListening(item));
+    }
+
+    public async Task<(bool Success, string? Error, ListeningExerciseDto? Response)> UpdateListeningAsync(
+        string courseId, string id, UpsertListeningRequest request)
+    {
+        var item = await FindListeningAsync(courseId, id);
+        if (item is null)
+            return (false, "Không tìm thấy bài luyện nghe.", null);
+
+        var (error, questions) = ValidateListening(request);
+        if (error is not null) return (false, error, null);
+
+        ApplyListening(item, request, questions!);
+        await _context.ListeningExercises.ReplaceOneAsync(x => x.Id == item.Id, item);
+        return (true, null, MapListening(item));
+    }
+
+    public async Task<(bool Success, string? Error)> DeleteListeningAsync(string courseId, string id)
+    {
+        if (!IsObjectId(id)) return (false, "Không tìm thấy bài luyện nghe.");
+
+        var result = await _context.ListeningExercises.DeleteOneAsync(x => x.Id == id && x.CourseId == courseId);
+        return result.DeletedCount == 0 ? (false, "Không tìm thấy bài luyện nghe.") : (true, null);
+    }
+
+    public async Task<(bool Success, string? Error, List<ListeningExerciseDto>? Items)> ListStudentListeningAsync(
+        string courseId, string userId, string role)
+    {
+        if (!await CanAccessCourseAsync(courseId, userId, role))
+            return (false, "Bạn không có quyền truy cập khóa học này.", null);
+
+        var items = await _context.ListeningExercises
+            .Find(x => x.CourseId == courseId && x.IsPublished)
+            .SortBy(x => x.Order).ThenBy(x => x.CreatedAt)
+            .ToListAsync();
+        return (true, null, items.Select(MapListening).ToList());
+    }
+
+    private static (string? Error, List<ListeningQuestion>? Questions) ValidateListening(UpsertListeningRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title))
+            return ("Tiêu đề không được để trống.", null);
+        if (request.Title.Trim().Length > 200)
+            return ("Tiêu đề tối đa 200 ký tự.", null);
+        if (string.IsNullOrWhiteSpace(request.AudioUrl))
+            return ("Bài luyện nghe phải có file audio hoặc link audio.", null);
+        if (!Uri.TryCreate(request.AudioUrl.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return ("Link audio không hợp lệ (phải bắt đầu bằng http:// hoặc https://).", null);
+        if ((request.Transcript?.Length ?? 0) > MaxTextLength || (request.Translation?.Length ?? 0) > MaxTextLength)
+            return ($"Lời thoại / bản dịch tối đa {MaxTextLength} ký tự.", null);
+
+        var questions = new List<ListeningQuestion>();
+        var requests = request.Questions ?? [];
+        for (var i = 0; i < requests.Count; i++)
+        {
+            var q = requests[i];
+            var label = $"Câu {i + 1}";
+            if (string.IsNullOrWhiteSpace(q.Content))
+                return ($"{label}: nội dung câu hỏi không được để trống.", null);
+
+            var options = (q.Options ?? [])
+                .Where(o => !string.IsNullOrWhiteSpace(o.Text))
+                .Select(o => new QuizOption
+                {
+                    OptionId = string.IsNullOrWhiteSpace(o.OptionId) ? Guid.NewGuid().ToString() : o.OptionId!,
+                    Text = o.Text.Trim()
+                })
+                .ToList();
+            if (options.Count < 2)
+                return ($"{label}: cần ít nhất 2 đáp án.", null);
+
+            string? correctId = null;
+            if (q.CorrectOptionIndex is int idx && idx >= 0 && idx < options.Count)
+                correctId = options[idx].OptionId;
+            else if (!string.IsNullOrWhiteSpace(q.CorrectOptionId) && options.Any(o => o.OptionId == q.CorrectOptionId))
+                correctId = q.CorrectOptionId;
+            if (correctId is null)
+                return ($"{label}: chưa chọn đáp án đúng.", null);
+
+            questions.Add(new ListeningQuestion
+            {
+                QuestionId = string.IsNullOrWhiteSpace(q.QuestionId) ? Guid.NewGuid().ToString() : q.QuestionId!,
+                Content = q.Content.Trim(),
+                Options = options,
+                CorrectOptionId = correctId,
+                Explanation = q.Explanation?.Trim() ?? string.Empty
+            });
+        }
+
+        return (null, questions);
+    }
+
+    private static void ApplyListening(ListeningExercise item, UpsertListeningRequest request, List<ListeningQuestion> questions)
+    {
+        item.Title = request.Title.Trim();
+        item.Description = request.Description?.Trim() ?? string.Empty;
+        item.AudioUrl = request.AudioUrl.Trim();
+        item.Transcript = request.Transcript?.Trim() ?? string.Empty;
+        item.Translation = request.Translation?.Trim() ?? string.Empty;
+        item.Order = request.Order;
+        item.IsPublished = request.IsPublished;
+        item.Questions = questions;
+        item.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private async Task<ListeningExercise?> FindListeningAsync(string courseId, string id) =>
+        !IsObjectId(id)
+            ? null
+            : await _context.ListeningExercises.Find(x => x.Id == id && x.CourseId == courseId).FirstOrDefaultAsync();
+
+    private static ListeningExerciseDto MapListening(ListeningExercise x) => new(
+        x.Id,
+        x.CourseId,
+        x.Title,
+        x.Description,
+        x.AudioUrl,
+        x.Transcript,
+        x.Translation,
+        x.Order,
+        x.IsPublished,
+        x.Questions.Select(q => new ListeningQuestionDto(
+            q.QuestionId,
+            q.Content,
+            q.Options.Select(o => new QuizOptionDto(o.OptionId, o.Text)).ToList(),
+            q.CorrectOptionId,
+            q.Explanation)).ToList(),
+        x.CreatedAt,
+        x.UpdatedAt);
+
+    // ════════════════════ Kanji ════════════════════
+
+    public async Task<List<KanjiItemDto>> ListAdminKanjiAsync(string courseId)
+    {
+        var items = await FindKanjiOfCourseAsync(courseId);
+        return items.Select(MapKanji).ToList();
+    }
+
+    public async Task<(bool Success, string? Error, KanjiItemDto? Response)> CreateKanjiAsync(
+        string courseId, UpsertKanjiRequest request)
+    {
+        if (!await CourseExistsAsync(courseId))
+            return (false, "Không tìm thấy khóa học.", null);
+
+        var error = ValidateKanji(request);
+        if (error is not null) return (false, error, null);
+
+        var character = request.Character.Trim();
+        if (await _context.KanjiItems.Find(k => k.CourseId == courseId && k.Character == character).AnyAsync())
+            return (false, $"Chữ {character} đã có trong khóa học.", null);
+
+        var item = new KanjiItem { CourseId = courseId, CreatedAt = DateTime.UtcNow };
+        ApplyKanji(item, request);
+
+        await _context.KanjiItems.InsertOneAsync(item);
+        return (true, null, MapKanji(item));
+    }
+
+    public async Task<(bool Success, string? Error, KanjiItemDto? Response)> UpdateKanjiAsync(
+        string courseId, string id, UpsertKanjiRequest request)
+    {
+        if (!IsObjectId(id)) return (false, "Không tìm thấy chữ Kanji.", null);
+
+        var item = await _context.KanjiItems.Find(k => k.Id == id && k.CourseId == courseId).FirstOrDefaultAsync();
+        if (item is null) return (false, "Không tìm thấy chữ Kanji.", null);
+
+        var error = ValidateKanji(request);
+        if (error is not null) return (false, error, null);
+
+        var character = request.Character.Trim();
+        if (await _context.KanjiItems.Find(k => k.CourseId == courseId && k.Character == character && k.Id != id).AnyAsync())
+            return (false, $"Chữ {character} đã có trong khóa học.", null);
+
+        ApplyKanji(item, request);
+        await _context.KanjiItems.ReplaceOneAsync(k => k.Id == item.Id, item);
+        return (true, null, MapKanji(item));
+    }
+
+    public async Task<(bool Success, string? Error)> DeleteKanjiAsync(string courseId, string id)
+    {
+        if (!IsObjectId(id)) return (false, "Không tìm thấy chữ Kanji.");
+
+        var result = await _context.KanjiItems.DeleteOneAsync(k => k.Id == id && k.CourseId == courseId);
+        return result.DeletedCount == 0 ? (false, "Không tìm thấy chữ Kanji.") : (true, null);
+    }
+
+    public async Task<(bool Success, string? Error, long Deleted)> DeleteManyKanjiAsync(string courseId, List<string> ids)
+    {
+        var validIds = (ids ?? []).Where(IsObjectId).Distinct().ToList();
+        if (validIds.Count == 0) return (false, "Chưa chọn chữ Kanji nào.", 0);
+
+        var result = await _context.KanjiItems.DeleteManyAsync(k => k.CourseId == courseId && validIds.Contains(k.Id));
+        return (true, null, result.DeletedCount);
+    }
+
+    public async Task<(bool Success, string? Error, List<KanjiItemDto>? Items)> ListStudentKanjiAsync(
+        string courseId, string userId, string role)
+    {
+        if (!await CanAccessCourseAsync(courseId, userId, role))
+            return (false, "Bạn không có quyền truy cập khóa học này.", null);
+
+        var items = await FindKanjiOfCourseAsync(courseId);
+        return (true, null, items.Select(MapKanji).ToList());
+    }
+
+    private Task<List<KanjiItem>> FindKanjiOfCourseAsync(string courseId) =>
+        _context.KanjiItems
+            .Find(k => k.CourseId == courseId)
+            .SortBy(k => k.Order).ThenBy(k => k.CreatedAt)
+            .ToListAsync();
+
+    private static string? ValidateKanji(UpsertKanjiRequest request)
+    {
+        var character = request.Character?.Trim() ?? string.Empty;
+        if (character.Length == 0)
+            return "Chưa nhập chữ Kanji.";
+        if (character.Length > 10)
+            return "Chữ Kanji tối đa 10 ký tự.";
+        if (string.IsNullOrWhiteSpace(request.Meaning))
+            return "Chưa nhập nghĩa tiếng Việt.";
+        if (request.StrokeCount < 0 || request.StrokeCount > 64)
+            return "Số nét không hợp lệ.";
+        if ((request.Examples?.Count ?? 0) > 20)
+            return "Tối đa 20 từ ví dụ cho một chữ.";
+        return null;
+    }
+
+    private static void ApplyKanji(KanjiItem item, UpsertKanjiRequest request)
+    {
+        item.Character = request.Character.Trim();
+        item.OnReading = request.OnReading?.Trim() ?? string.Empty;
+        item.KunReading = request.KunReading?.Trim() ?? string.Empty;
+        item.HanViet = request.HanViet?.Trim() ?? string.Empty;
+        item.Meaning = request.Meaning.Trim();
+        item.StrokeCount = request.StrokeCount;
+        item.Group = request.Group?.Trim() ?? string.Empty;
+        item.Order = request.Order;
+        item.Examples = (request.Examples ?? [])
+            .Where(e => !string.IsNullOrWhiteSpace(e.Word))
+            .Select(e => new KanjiExample
+            {
+                Word = e.Word.Trim(),
+                Reading = e.Reading?.Trim() ?? string.Empty,
+                Meaning = e.Meaning?.Trim() ?? string.Empty
+            })
+            .ToList();
+        item.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private static KanjiItemDto MapKanji(KanjiItem k) => new(
+        k.Id,
+        k.CourseId,
+        k.Character,
+        k.OnReading,
+        k.KunReading,
+        k.HanViet,
+        k.Meaning,
+        k.StrokeCount,
+        k.Group,
+        k.Order,
+        k.Examples.Select(e => new KanjiExampleDto(e.Word, e.Reading, e.Meaning)).ToList(),
+        k.UpdatedAt);
+
+    // ════════════════════ Helpers ════════════════════
+
+    private static bool IsObjectId(string? id) => MongoDB.Bson.ObjectId.TryParse(id, out _);
+
+    private async Task<bool> CourseExistsAsync(string courseId) =>
+        await _context.Courses.Find(c => c.CourseId == courseId).AnyAsync();
+
+    private async Task<bool> CanAccessCourseAsync(string courseId, string userId, string role)
+    {
+        if (role == Roles.Admin) return true;
+
+        var user = await _context.Users.Find(u => u.Id == userId).FirstOrDefaultAsync();
+        return user?.EnrolledCourseIds.Contains(courseId) == true;
+    }
+}

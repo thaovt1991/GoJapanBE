@@ -42,7 +42,10 @@ public record EnrollRequest(string CourseId);
 
 public record LessonVocabularyDto(string Word, string Reading, string Meaning);
 
-public record LessonDto(string LessonId, string Title, string Content, int Order, List<LessonVocabularyDto> Vocabularies);
+public record LessonTitleStyleDto(bool Bold = false, bool Italic = false, bool Underline = false, string? Color = null);
+
+public record LessonDto(string LessonId, string Title, string Content, int Order, List<LessonVocabularyDto> Vocabularies,
+    string? ParentLessonId = null, LessonTitleStyleDto? TitleStyle = null);
 
 public static class LessonMapping
 {
@@ -50,7 +53,25 @@ public static class LessonMapping
         new(lesson.LessonId, lesson.Title, lesson.Content, lesson.Order,
             (lesson.Vocabularies ?? [])
                 .Select(v => new LessonVocabularyDto(v.Word, v.Reading, v.Meaning))
-                .ToList());
+                .ToList(),
+            lesson.ParentLessonId,
+            lesson.TitleStyle is { } ts ? new LessonTitleStyleDto(ts.Bold, ts.Italic, ts.Underline, ts.Color) : null);
+
+    /// <summary>Bảng màu tiêu đề cho phép — giữ khớp với FE (utils/lesson-title-style.ts). Đều đủ tương phản trên nền trắng.</summary>
+    public static readonly HashSet<string> TitleColors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "#b91c1c", "#c2410c", "#a16207", "#15803d", "#0f766e", "#1d4ed8", "#4338ca", "#7e22ce", "#be185d"
+    };
+
+    /// <summary>Chuẩn hóa style tiêu đề: màu ngoài bảng → mặc định; không có gì đặc biệt → null.</summary>
+    public static LessonTitleStyle? ToTitleStyle(LessonTitleStyleDto? dto)
+    {
+        if (dto is null) return null;
+        var color = dto.Color?.Trim().ToLowerInvariant();
+        if (color is not null && !TitleColors.Contains(color)) color = null;
+        if (!dto.Bold && !dto.Italic && !dto.Underline && color is null) return null;
+        return new LessonTitleStyle { Bold = dto.Bold, Italic = dto.Italic, Underline = dto.Underline, Color = color };
+    }
 
     /// <summary>Cắt khoảng trắng, bỏ dòng không có Từ.</summary>
     public static List<LessonVocabulary> ToVocabularies(List<LessonVocabularyDto>? items) =>
@@ -65,7 +86,7 @@ public static class LessonMapping
             .ToList();
 }
 
-public record LessonSummaryDto(string LessonId, string Title, int Order);
+public record LessonSummaryDto(string LessonId, string Title, int Order, string? ParentLessonId = null);
 
 public record CreateCourseRequest(
     string CourseId,
@@ -78,7 +99,10 @@ public record CreateCourseRequest(
     string? ImageBase64 = null,
     decimal? SalePrice = null);
 
-public record CreateLessonRequest(string Title, string Content, int Order, List<LessonVocabularyDto>? Vocabularies = null);
+/// <param name="ClientKey">Id tạm do FE sinh để bài con tham chiếu tới bài mới.</param>
+/// <param name="ParentLessonId">ClientKey của bài cha (null = bài cấp 1).</param>
+public record CreateLessonRequest(string Title, string Content, int Order, List<LessonVocabularyDto>? Vocabularies = null,
+    string? ClientKey = null, string? ParentLessonId = null, LessonTitleStyleDto? TitleStyle = null);
 
 public record UpdateCourseRequest(
     string Title,
@@ -93,7 +117,10 @@ public record UpdateCourseRequest(
 
 public record SetCourseVisibilityRequest(bool IsHidden);
 
-public record UpdateLessonRequest(string? LessonId, string Title, string Content, int Order, List<LessonVocabularyDto>? Vocabularies = null);
+/// <param name="ClientKey">Id tạm do FE sinh cho bài mới (chưa có LessonId).</param>
+/// <param name="ParentLessonId">LessonId thật hoặc ClientKey của bài cha (null = bài cấp 1).</param>
+public record UpdateLessonRequest(string? LessonId, string Title, string Content, int Order, List<LessonVocabularyDto>? Vocabularies = null,
+    string? ClientKey = null, string? ParentLessonId = null, LessonTitleStyleDto? TitleStyle = null);
 
 public record CourseResponse(
     string CourseId,

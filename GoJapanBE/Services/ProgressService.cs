@@ -44,7 +44,7 @@ public class ProgressService : IProgressService
         // ── Chưa có bản ghi tiến độ → khởi tạo với bài học đầu tiên ──
         if (progress is null)
         {
-            var firstLesson = course.Lessons.OrderBy(l => l.Order).FirstOrDefault();
+            var firstLesson = LessonTree.OrderByTree(course.Lessons).FirstOrDefault();
             progress = new LearningProgress
             {
                 UserId = userId,
@@ -192,7 +192,7 @@ public class ProgressService : IProgressService
 
         if (progress is not null) return progress;
 
-        var firstLesson = course.Lessons.OrderBy(l => l.Order).FirstOrDefault();
+        var firstLesson = LessonTree.OrderByTree(course.Lessons).FirstOrDefault();
         progress = new LearningProgress
         {
             UserId = userId,

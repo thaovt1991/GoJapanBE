@@ -48,6 +48,8 @@ public class CourseFileService : ICourseFileService
 
     private static readonly HashSet<string> ImageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"];
     private static readonly HashSet<string> VideoExtensions = [".mp4", ".mov", ".avi", ".webm", ".mkv"];
+    /// <summary>Cloudinary lưu audio dưới resource type "video".</summary>
+    private static readonly HashSet<string> AudioExtensions = [".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"];
 
     public CourseFileService(
         IMongoDbContext context,
@@ -605,7 +607,7 @@ public class CourseFileService : ICourseFileService
 
     private static string GetResourceType(string extension) =>
         ImageExtensions.Contains(extension) ? "image"
-        : VideoExtensions.Contains(extension) ? "video"
+        : VideoExtensions.Contains(extension) || AudioExtensions.Contains(extension) ? "video"
         : "raw";
 
     private static ResourceType ParseResourceType(string resourceType) =>

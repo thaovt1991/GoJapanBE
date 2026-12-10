@@ -17,6 +17,8 @@ public interface IMongoDbContext
     IMongoCollection<KnowledgePost> KnowledgePosts { get; }
     IMongoCollection<KnowledgeComment> KnowledgeComments { get; }
     IMongoCollection<LiveSession> LiveSessions { get; }
+    IMongoCollection<ListeningExercise> ListeningExercises { get; }
+    IMongoCollection<KanjiItem> KanjiItems { get; }
 }
 
 public class MongoDbContext : IMongoDbContext
@@ -36,6 +38,8 @@ public class MongoDbContext : IMongoDbContext
         KnowledgePosts = database.GetCollection<KnowledgePost>("KnowledgePosts");
         KnowledgeComments = database.GetCollection<KnowledgeComment>("KnowledgeComments");
         LiveSessions = database.GetCollection<LiveSession>("LiveSessions");
+        ListeningExercises = database.GetCollection<ListeningExercise>("ListeningExercises");
+        KanjiItems = database.GetCollection<KanjiItem>("KanjiItems");
 
         // ── Unique index trên CourseId — đảm bảo mã khóa học Admin nhập không trùng ──
         var courseIdIndex = new CreateIndexModel<Course>(
@@ -102,6 +106,17 @@ public class MongoDbContext : IMongoDbContext
 
         LiveSessions.Indexes.CreateOne(new CreateIndexModel<LiveSession>(
             Builders<LiveSession>.IndexKeys.Ascending("Attendees.UserId")));
+
+        // ── Luyện nghe / Kanji: liệt kê theo khóa học + thứ tự ──
+        ListeningExercises.Indexes.CreateOne(new CreateIndexModel<ListeningExercise>(
+            Builders<ListeningExercise>.IndexKeys
+                .Ascending(x => x.CourseId)
+                .Ascending(x => x.Order)));
+
+        KanjiItems.Indexes.CreateOne(new CreateIndexModel<KanjiItem>(
+            Builders<KanjiItem>.IndexKeys
+                .Ascending(x => x.CourseId)
+                .Ascending(x => x.Order)));
     }
 
     public IMongoCollection<User> Users { get; }
@@ -115,4 +130,6 @@ public class MongoDbContext : IMongoDbContext
     public IMongoCollection<KnowledgePost> KnowledgePosts { get; }
     public IMongoCollection<KnowledgeComment> KnowledgeComments { get; }
     public IMongoCollection<LiveSession> LiveSessions { get; }
+    public IMongoCollection<ListeningExercise> ListeningExercises { get; }
+    public IMongoCollection<KanjiItem> KanjiItems { get; }
 }

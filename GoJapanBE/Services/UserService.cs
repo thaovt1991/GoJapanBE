@@ -347,8 +347,7 @@ public class UserService : IUserService
             course.Duration,
             course.Price,
             course.IsHidden,
-            course.Lessons
-                .OrderBy(l => l.Order)
+            LessonTree.OrderByTree(course.Lessons)
                 .Select(l => l.ToDto())
                 .ToList(),
             course.ImageBase64 ?? string.Empty,

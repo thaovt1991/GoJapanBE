@@ -54,6 +54,19 @@ public class CourseService : ICourseService
         if (priceError is not null)
             return (false, priceError, null);
 
+        var (lessons, lessonError) = LessonTree.Build(request.Lessons
+            .Select(l => new LessonTree.Item(null, l.ClientKey, l.ParentLessonId, new Lesson
+            {
+                Title = l.Title,
+                Content = l.Content,
+                Order = l.Order,
+                Vocabularies = LessonMapping.ToVocabularies(l.Vocabularies),
+                TitleStyle = LessonMapping.ToTitleStyle(l.TitleStyle)
+            }))
+            .ToList());
+        if (lessons is null)
+            return (false, lessonError, null);
+
         var course = new Course
         {
             CourseId = courseId,
@@ -64,17 +77,7 @@ public class CourseService : ICourseService
             Price = request.Price,
             SalePrice = request.SalePrice,
             ImageBase64 = image,
-            Lessons = request.Lessons
-                .Select(l => new Lesson
-                {
-                    LessonId = Guid.NewGuid().ToString(),
-                    Title = l.Title,
-                    Content = l.Content,
-                    Order = l.Order,
-                    Vocabularies = LessonMapping.ToVocabularies(l.Vocabularies)
-                })
-                .OrderBy(l => l.Order)
-                .ToList()
+            Lessons = lessons
         };
 
         await _context.Courses.InsertOneAsync(course);
@@ -185,20 +188,19 @@ public class CourseService : ICourseService
             return (false, "Không tìm thấy khóa học.", null);
 
         // ── Cập nhật thông tin cơ bản (CourseId không đổi — tránh lệch EnrolledCourseIds) ──
-        var updatedLessons = request.Lessons
-            .Select(l => new Lesson
+        // Giữ LessonId cũ nếu có, tạo mới cho bài học thêm mới; ParentLessonId có thể trỏ tới ClientKey của bài mới
+        var (updatedLessons, lessonError) = LessonTree.Build(request.Lessons
+            .Select(l => new LessonTree.Item(l.LessonId, l.ClientKey, l.ParentLessonId, new Lesson
             {
-                // Giữ LessonId cũ nếu có, tạo mới cho bài học thêm mới
-                LessonId = string.IsNullOrWhiteSpace(l.LessonId)
-                    ? Guid.NewGuid().ToString()
-                    : l.LessonId.Trim(),
                 Title = l.Title.Trim(),
                 Content = l.Content.Trim(),
                 Order = l.Order,
-                Vocabularies = LessonMapping.ToVocabularies(l.Vocabularies)
-            })
-            .OrderBy(l => l.Order)
-            .ToList();
+                Vocabularies = LessonMapping.ToVocabularies(l.Vocabularies),
+                TitleStyle = LessonMapping.ToTitleStyle(l.TitleStyle)
+            }))
+            .ToList());
+        if (updatedLessons is null)
+            return (false, lessonError, null);
 
         var filter = Builders<Course>.Filter.Eq(c => c.CourseId, courseId.Trim());
         var update = Builders<Course>.Update
@@ -328,8 +330,7 @@ public class CourseService : ICourseService
         if (course is null)
             return null;
 
-        return course.Lessons
-            .OrderBy(l => l.Order)
+        return LessonTree.OrderByTree(course.Lessons)
             .Select(l => l.ToDto())
             .ToList();
     }
@@ -344,9 +345,8 @@ public class CourseService : ICourseService
             course.Duration,
             course.Price,
             course.IsHidden,
-            course.Lessons
-                .OrderBy(l => l.Order)
-                .Select(l => new LessonSummaryDto(l.LessonId, l.Title, l.Order))
+            LessonTree.OrderByTree(course.Lessons)
+                .Select(l => new LessonSummaryDto(l.LessonId, l.Title, l.Order, l.ParentLessonId))
                 .ToList(),
             course.ImageBase64 ?? string.Empty,
             course.SalePrice);
@@ -361,8 +361,7 @@ public class CourseService : ICourseService
             course.Duration,
             course.Price,
             course.IsHidden,
-            course.Lessons
-                .OrderBy(l => l.Order)
+            LessonTree.OrderByTree(course.Lessons)
                 .Select(l => l.ToDto())
                 .ToList(),
             course.ImageBase64 ?? string.Empty,
