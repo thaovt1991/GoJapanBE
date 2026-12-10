@@ -6,6 +6,8 @@ public record UpsertListeningRequest(
     string Title,
     string? Description,
     string AudioUrl,
+    // audio | video (rỗng = audio)
+    string? MediaType,
     string? Transcript,
     string? Translation,
     int Order,
@@ -35,6 +37,7 @@ public record ListeningExerciseDto(
     string Title,
     string Description,
     string AudioUrl,
+    string MediaType,
     string Transcript,
     string Translation,
     int Order,

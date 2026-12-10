@@ -120,10 +120,10 @@ public class PracticeService : IPracticeService
         if (request.Title.Trim().Length > 200)
             return ("Tiêu đề tối đa 200 ký tự.", null);
         if (string.IsNullOrWhiteSpace(request.AudioUrl))
-            return ("Bài luyện nghe phải có file audio hoặc link audio.", null);
+            return ("Bài luyện nghe phải có file hoặc link audio / video.", null);
         if (!Uri.TryCreate(request.AudioUrl.Trim(), UriKind.Absolute, out var uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            return ("Link audio không hợp lệ (phải bắt đầu bằng http:// hoặc https://).", null);
+            return ("Link audio / video không hợp lệ (phải bắt đầu bằng http:// hoặc https://).", null);
         if ((request.Transcript?.Length ?? 0) > MaxTextLength || (request.Translation?.Length ?? 0) > MaxTextLength)
             return ($"Lời thoại / bản dịch tối đa {MaxTextLength} ký tự.", null);
 
@@ -173,6 +173,7 @@ public class PracticeService : IPracticeService
         item.Title = request.Title.Trim();
         item.Description = request.Description?.Trim() ?? string.Empty;
         item.AudioUrl = request.AudioUrl.Trim();
+        item.MediaType = ListeningMediaTypes.Normalize(request.MediaType);
         item.Transcript = request.Transcript?.Trim() ?? string.Empty;
         item.Translation = request.Translation?.Trim() ?? string.Empty;
         item.Order = request.Order;
@@ -192,6 +193,7 @@ public class PracticeService : IPracticeService
         x.Title,
         x.Description,
         x.AudioUrl,
+        ListeningMediaTypes.Normalize(x.MediaType),
         x.Transcript,
         x.Translation,
         x.Order,

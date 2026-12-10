@@ -17,8 +17,11 @@ public class ListeningExercise
 
     public string Description { get; set; } = string.Empty;
 
-    /// <summary>URL file audio (Cloudinary hoặc link ngoài).</summary>
+    /// <summary>URL file audio / video (Cloudinary hoặc link ngoài). Giữ tên AudioUrl để tương thích dữ liệu cũ.</summary>
     public string AudioUrl { get; set; } = string.Empty;
+
+    /// <summary>audio | video — xem <see cref="Constants.ListeningMediaTypes"/>. Bài cũ không có trường → audio.</summary>
+    public string MediaType { get; set; } = Constants.ListeningMediaTypes.Audio;
 
     /// <summary>Lời thoại tiếng Nhật (học viên bật/tắt khi nghe).</summary>
     public string Transcript { get; set; } = string.Empty;
