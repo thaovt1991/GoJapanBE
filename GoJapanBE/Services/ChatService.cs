@@ -81,7 +81,8 @@ public class ChatService : IChatService
                 user?.Username,
                 user?.FullName,
                 user?.IsOnline ?? false,
-                lastAt));
+                lastAt,
+                user?.AvatarUrl));
         }
 
         return contacts.OrderByDescending(c => c.LastMessageAt).ToList();

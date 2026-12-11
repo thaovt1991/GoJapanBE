@@ -65,6 +65,12 @@ public class User
 
     public bool IsOnline { get; set; }
 
+    /// <summary>URL ảnh đại diện trên Cloudinary (folder "avatars/"). null = chưa đặt ảnh → hiển thị chữ cái đầu.</summary>
+    public string? AvatarUrl { get; set; }
+
+    /// <summary>PublicId Cloudinary của ảnh đại diện — dùng để xóa ảnh cũ khi đổi / gỡ / xóa vĩnh viễn tài khoản.</summary>
+    public string? AvatarPublicId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     /// <summary>

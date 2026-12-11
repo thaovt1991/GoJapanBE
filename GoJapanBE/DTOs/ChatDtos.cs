@@ -13,4 +13,5 @@ public record ChatContactDto(
     string? Username,
     string? FullName,
     bool IsOnline,
-    DateTime? LastMessageAt);
+    DateTime? LastMessageAt,
+    string? AvatarUrl = null);

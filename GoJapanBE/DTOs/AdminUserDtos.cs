@@ -27,7 +27,8 @@ public record StudentSummaryDto(
     bool IsLocked,
     bool IsOnline,
     int EnrolledCourseCount,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? AvatarUrl = null);
 
 /// <summary>Tham số truy vấn danh sách tài khoản đã xóa mềm.</summary>
 public record DeletedStudentListQuery(
@@ -71,7 +72,8 @@ public record StudentDetailDto(
     DateTime? LastLoginAt,
     DateTime CreatedAt,
     IReadOnlyList<EnrolledCourseSummaryDto> EnrolledCourses,
-    IReadOnlyList<StudentCourseProgressDto> CourseProgresses);
+    IReadOnlyList<StudentCourseProgressDto> CourseProgresses,
+    string? AvatarUrl = null);
 
 /// <summary>Payload cập nhật thông tin cơ bản học viên.</summary>
 public record UpdateStudentRequest(

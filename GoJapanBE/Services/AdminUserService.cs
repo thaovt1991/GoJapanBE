@@ -37,15 +37,18 @@ public class AdminUserService : IAdminUserService
     private readonly IMongoDbContext _context;
     private readonly IHubContext<ChatHub> _hubContext;
     private readonly ILogger<AdminUserService> _logger;
+    private readonly IUserAvatarService _avatarService;
 
     public AdminUserService(
         IMongoDbContext context,
         IHubContext<ChatHub> hubContext,
-        ILogger<AdminUserService> logger)
+        ILogger<AdminUserService> logger,
+        IUserAvatarService avatarService)
     {
         _context = context;
         _hubContext = hubContext;
         _logger = logger;
+        _avatarService = avatarService;
     }
 
     /// <summary>
@@ -126,7 +129,8 @@ public class AdminUserService : IAdminUserService
             u.IsLocked,
             u.IsOnline,
             u.EnrolledCourseIds?.Count ?? 0,
-            u.CreatedAt
+            u.CreatedAt,
+            u.AvatarUrl
         )).ToList();
 
         return new PagedResult<StudentSummaryDto>(items, totalCount, pageNumber, pageSize);
@@ -277,7 +281,10 @@ public class AdminUserService : IAdminUserService
                 : null,
             result.GetValue("CreatedAt", DateTime.UtcNow).ToUniversalTime(),
             enrolledCourses,
-            courseProgresses);
+            courseProgresses,
+            result.Contains("AvatarUrl") && !result["AvatarUrl"].IsBsonNull
+                ? result["AvatarUrl"].AsString
+                : null);
     }
 
     public async Task<(bool Success, string? Error)> UpdateStudentAsync(
@@ -578,6 +585,13 @@ public class AdminUserService : IAdminUserService
                 .PullFilter(s => s.Attendees, a => a.UserId == userId)
                 .Inc(s => s.RegisteredCount, -1),
             cancellationToken: ct);
+
+        // ── Ảnh đại diện trên Cloudinary (lỗi chỉ ghi log, không chặn xóa tài khoản) ──
+        var avatarPublicId = await _context.Users
+            .Find(u => u.Id == userId)
+            .Project(u => u.AvatarPublicId)
+            .FirstOrDefaultAsync(ct);
+        await _avatarService.DeleteFromCloudinaryAsync(avatarPublicId);
 
         // Xóa tài khoản sau cùng — nếu bước trên lỗi, job lần sau còn thấy tài khoản để dọn tiếp
         await _context.Users.DeleteOneAsync(u => u.Id == userId, ct);

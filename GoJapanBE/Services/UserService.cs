@@ -13,12 +13,13 @@ public interface IUserService
     Task<(bool Success, string? Error, AuthResponse? Response)> LoginAsync(LoginRequest request);
     Task<User?> GetByIdAsync(string userId);
     Task<(bool Success, string? Error)> EnrollCourseAsync(string userId, string courseId);
-    Task<List<CourseDetailResponse>> GetEnrolledCoursesAsync(string userId);
+    Task<List<CourseResponse>> GetEnrolledCoursesAsync(string userId);
     Task RecordLoginAsync(string userId);
     Task SetOnlineStatusAsync(string userId, bool isOnline);
     Task ResetAllOnlineStatusAsync();
     Task UpdateCurrentCourseIdAsync(string userId, string courseId);
     Task<UserProfileDto?> GetProfileAsync(string userId);
+    Task<(bool Success, string? Error, UserProfileDto? Profile)> UpdateMyProfileAsync(string userId, UpdateMyProfileRequest request);
     Task<(bool Success, string? Error)> ChangePasswordAsync(string userId, string currentPassword, string newPassword);
 }
 
@@ -243,7 +244,42 @@ public class UserService : IUserService
             user.LastLoginAt,
             user.IsOnline,
             user.CurrentCourseId,
-            courseTitle);
+            courseTitle,
+            user.AvatarUrl,
+            user.Email ?? string.Empty,
+            user.PhoneNumber ?? string.Empty);
+    }
+
+    /// <summary>
+    /// Người dùng tự cập nhật hồ sơ: chỉ họ tên, ngày sinh, giới tính (không ghi đè toàn bộ document).
+    /// </summary>
+    public async Task<(bool Success, string? Error, UserProfileDto? Profile)> UpdateMyProfileAsync(
+        string userId,
+        UpdateMyProfileRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.FullName))
+            return (false, "Họ và tên không được để trống.", null);
+
+        if (request.FullName.Trim().Length > 100)
+            return (false, "Họ và tên tối đa 100 ký tự.", null);
+
+        if (request.DateOfBirth == default || request.DateOfBirth > DateTime.UtcNow)
+            return (false, "Ngày sinh không hợp lệ.", null);
+
+        if (string.IsNullOrWhiteSpace(request.Gender))
+            return (false, "Giới tính không được để trống.", null);
+
+        var filter = Builders<User>.Filter.Eq(u => u.Id, userId);
+        var update = Builders<User>.Update
+            .Set(u => u.FullName, request.FullName.Trim())
+            .Set(u => u.DateOfBirth, request.DateOfBirth.ToUniversalTime())
+            .Set(u => u.Gender, request.Gender.Trim());
+
+        var result = await _context.Users.UpdateOneAsync(filter, update);
+        if (result.MatchedCount == 0)
+            return (false, "Không tìm thấy người dùng.", null);
+
+        return (true, null, await GetProfileAsync(userId));
     }
 
     /// <summary>
@@ -299,7 +335,7 @@ public class UserService : IUserService
             : (false, "Không thể đăng ký khóa học.");
     }
 
-    public async Task<List<CourseDetailResponse>> GetEnrolledCoursesAsync(string userId)
+    public async Task<List<CourseResponse>> GetEnrolledCoursesAsync(string userId)
     {
         // ── Aggregation: $lookup khóa học theo mảng EnrolledCourseIds (lưu mã CourseId) ──
         // So khớp trường CourseId trong collection courses với phần tử trong mảng
@@ -327,29 +363,16 @@ public class UserService : IUserService
                 { "path", "$enrolledCourses" },
                 { "preserveNullAndEmptyArrays", false }
             }),
-            new BsonDocument("$replaceRoot", new BsonDocument("newRoot", "$enrolledCourses"))
+            new BsonDocument("$replaceRoot", new BsonDocument("newRoot", "$enrolledCourses")),
+            // Danh sách khóa đã đăng ký chỉ cần thông tin tóm tắt — bỏ nội dung HTML và từ vựng bài học
+            new BsonDocument("$project", new BsonDocument(
+                CourseService.SummaryExcludedLessonFields.Select(f => new BsonElement(f, 0))))
         };
 
         var courses = await _context.Users
             .Aggregate<Course>(pipeline)
             .ToListAsync();
 
-        return courses.Select(MapToDetailResponse).ToList();
+        return courses.Select(CourseService.MapToSummaryResponse).ToList();
     }
-
-    private static CourseDetailResponse MapToDetailResponse(Course course) =>
-        new(
-            course.CourseId,
-            course.Id,
-            course.Title,
-            course.Description,
-            course.Lecturer,
-            course.Duration,
-            course.Price,
-            course.IsHidden,
-            LessonTree.OrderByTree(course.Lessons)
-                .Select(l => l.ToDto())
-                .ToList(),
-            course.ImageBase64 ?? string.Empty,
-            course.SalePrice);
 }

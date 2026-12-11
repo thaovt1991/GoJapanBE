@@ -34,7 +34,19 @@ public record UserProfileDto(
     DateTime? LastLoginAt,
     bool IsOnline,
     string? CurrentCourseId,
-    string? CurrentCourseTitle);
+    string? CurrentCourseTitle,
+    string? AvatarUrl = null,
+    string Email = "",
+    string PhoneNumber = "");
+
+/// <summary>Payload người dùng tự cập nhật hồ sơ (Email / SĐT dùng nhận OTP nên không cho tự sửa).</summary>
+public record UpdateMyProfileRequest(
+    string FullName,
+    DateTime DateOfBirth,
+    string Gender);
+
+/// <summary>Kết quả upload ảnh đại diện.</summary>
+public record AvatarResponse(string AvatarUrl);
 
 public record UpdateCurrentCourseRequest(string CourseId);
 
@@ -86,8 +98,6 @@ public static class LessonMapping
             .ToList();
 }
 
-public record LessonSummaryDto(string LessonId, string Title, int Order, string? ParentLessonId = null);
-
 public record CreateCourseRequest(
     string CourseId,
     string Title,
@@ -131,7 +141,7 @@ public record CourseResponse(
     string Duration,
     decimal Price,
     bool IsHidden,
-    List<LessonSummaryDto> Lessons,
+    int LessonCount, // Danh sách khóa học chỉ cần số bài — chi tiết bài học lấy qua GET /courses/{courseId}
     string ImageBase64 = "",
     decimal? SalePrice = null,
     int? EnrolledCount = null); // Số học viên đã đăng ký — chỉ trả cho Admin, null với khách / học viên

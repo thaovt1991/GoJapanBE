@@ -120,7 +120,10 @@ public class CourseService : ICourseService
             }
         }
 
-        var courses = await _context.Courses.Find(filter).ToListAsync();
+        var courses = await _context.Courses
+            .Find(filter)
+            .Project<Course>(SummaryProjection)
+            .ToListAsync();
         var result = courses.Select(MapToSummaryResponse).ToList();
 
         // ── Admin: kèm số học viên đã đăng ký từng khóa (đếm từ mảng EnrolledCourseIds) ──
@@ -335,7 +338,25 @@ public class CourseService : ICourseService
             .ToList();
     }
 
-    private static CourseResponse MapToSummaryResponse(Course course) =>
+    /// <summary>
+    /// Các field bài học bị loại khỏi danh sách khóa học — danh sách chỉ cần đếm số bài,
+    /// nên mỗi bài chỉ giữ lại LessonId để MongoDB không phải đọc / truyền dữ liệu thừa.
+    /// </summary>
+    internal static readonly string[] SummaryExcludedLessonFields =
+    [
+        "Lessons.Title",
+        "Lessons.Content",
+        "Lessons.Order",
+        "Lessons.ParentLessonId",
+        "Lessons.TitleStyle",
+        "Lessons.Vocabularies"
+    ];
+
+    internal static readonly ProjectionDefinition<Course> SummaryProjection =
+        Builders<Course>.Projection.Combine(
+            SummaryExcludedLessonFields.Select(f => Builders<Course>.Projection.Exclude(f)));
+
+    internal static CourseResponse MapToSummaryResponse(Course course) =>
         new(
             course.CourseId,
             course.Id,
@@ -345,9 +366,7 @@ public class CourseService : ICourseService
             course.Duration,
             course.Price,
             course.IsHidden,
-            LessonTree.OrderByTree(course.Lessons)
-                .Select(l => new LessonSummaryDto(l.LessonId, l.Title, l.Order, l.ParentLessonId))
-                .ToList(),
+            course.Lessons?.Count ?? 0,
             course.ImageBase64 ?? string.Empty,
             course.SalePrice);
 
