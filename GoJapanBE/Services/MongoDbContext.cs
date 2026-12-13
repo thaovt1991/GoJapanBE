@@ -19,6 +19,8 @@ public interface IMongoDbContext
     IMongoCollection<LiveSession> LiveSessions { get; }
     IMongoCollection<ListeningExercise> ListeningExercises { get; }
     IMongoCollection<KanjiItem> KanjiItems { get; }
+    IMongoCollection<StudyArticle> ReadingLessons { get; }
+    IMongoCollection<StudyArticle> GrammarLessons { get; }
 }
 
 public class MongoDbContext : IMongoDbContext
@@ -40,6 +42,8 @@ public class MongoDbContext : IMongoDbContext
         LiveSessions = database.GetCollection<LiveSession>("LiveSessions");
         ListeningExercises = database.GetCollection<ListeningExercise>("ListeningExercises");
         KanjiItems = database.GetCollection<KanjiItem>("KanjiItems");
+        ReadingLessons = database.GetCollection<StudyArticle>("ReadingLessons");
+        GrammarLessons = database.GetCollection<StudyArticle>("GrammarLessons");
 
         // ── Unique index trên CourseId — đảm bảo mã khóa học Admin nhập không trùng ──
         var courseIdIndex = new CreateIndexModel<Course>(
@@ -117,6 +121,15 @@ public class MongoDbContext : IMongoDbContext
             Builders<KanjiItem>.IndexKeys
                 .Ascending(x => x.CourseId)
                 .Ascending(x => x.Order)));
+
+        // ── Đọc hiểu / Ngữ pháp: liệt kê theo khóa học + thứ tự ──
+        foreach (var articles in new[] { ReadingLessons, GrammarLessons })
+        {
+            articles.Indexes.CreateOne(new CreateIndexModel<StudyArticle>(
+                Builders<StudyArticle>.IndexKeys
+                    .Ascending(x => x.CourseId)
+                    .Ascending(x => x.Order)));
+        }
     }
 
     public IMongoCollection<User> Users { get; }
@@ -132,4 +145,6 @@ public class MongoDbContext : IMongoDbContext
     public IMongoCollection<LiveSession> LiveSessions { get; }
     public IMongoCollection<ListeningExercise> ListeningExercises { get; }
     public IMongoCollection<KanjiItem> KanjiItems { get; }
+    public IMongoCollection<StudyArticle> ReadingLessons { get; }
+    public IMongoCollection<StudyArticle> GrammarLessons { get; }
 }

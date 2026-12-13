@@ -12,7 +12,8 @@ namespace GoJapanBE.Services;
 public interface IContentImageCleaner
 {
     /// <summary>
-    /// Chỉ xóa ảnh do hệ thống tải lên (folder lesson-content/) và không còn bài luyện nghe / câu hỏi bài kiểm tra nào dùng.
+    /// Chỉ xóa ảnh do hệ thống tải lên (folder lesson-content/) và không còn bài luyện nghe / câu hỏi bài kiểm tra /
+    /// nội dung bài đọc hiểu, ngữ pháp nào dùng.
     /// Link ngoài bị bỏ qua. Lỗi chỉ ghi log — <see cref="LessonContentImageCleanupService"/> sẽ dọn lại sau.
     /// </summary>
     Task DeleteIfUnusedAsync(IEnumerable<string> urls);
@@ -62,6 +63,20 @@ public class ContentImageCleaner : IContentImageCleaner
                 .Select(LessonContentImageService.PublicIdFromUrl)
                 .Where(id => id is not null)
                 .ToHashSet();
+
+            // Ảnh cũng có thể đang được chèn trong nội dung bài đọc hiểu / ngữ pháp
+            var candidateGuids = candidates
+                .Select(x => x.PublicId![(LessonContentImageService.CloudinaryFolder.Length + 1)..])
+                .Distinct()
+                .ToList();
+            var contentFilter = Builders<StudyArticle>.Filter.Or(candidateGuids.Select(g =>
+                Builders<StudyArticle>.Filter.Regex(x => x.Content, new MongoDB.Bson.BsonRegularExpression(g, "i"))));
+            foreach (var articles in new[] { _context.ReadingLessons, _context.GrammarLessons })
+            {
+                var contents = await articles.Find(contentFilter).Project(x => x.Content).ToListAsync();
+                foreach (var m in contents.SelectMany(c => LessonContentImageService.PublicIdInContentRegex.Matches(c ?? string.Empty)))
+                    inUse.Add($"{LessonContentImageService.CloudinaryFolder}/{m.Groups[1].Value.ToLowerInvariant()}");
+            }
 
             var publicIds = candidates
                 .Select(x => x.PublicId!)

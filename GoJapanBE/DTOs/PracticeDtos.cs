@@ -79,3 +79,27 @@ public record KanjiItemDto(
     DateTime UpdatedAt);
 
 public record DeleteManyRequest(List<string> Ids);
+
+// ── Đọc hiểu / Ngữ pháp ──
+
+public record UpsertStudyArticleRequest(
+    string Title,
+    string? Description,
+    // HTML từ trình soạn thảo
+    string Content,
+    int Order,
+    bool IsPublished,
+    List<UpsertListeningQuestionRequest>? Questions);
+
+/// <summary>Dùng chung cho Admin và học viên — bài tự luyện nên trả kèm đáp án.</summary>
+public record StudyArticleDto(
+    string Id,
+    string CourseId,
+    string Title,
+    string Description,
+    string Content,
+    int Order,
+    bool IsPublished,
+    List<ListeningQuestionDto> Questions,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);

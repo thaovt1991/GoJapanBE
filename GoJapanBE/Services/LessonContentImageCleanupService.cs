@@ -8,7 +8,8 @@ namespace GoJapanBE.Services;
 /// <summary>
 /// Job nền chạy mỗi ngày: xóa ảnh trong folder Cloudinary "lesson-content/" không còn nội dung bài học nào dùng
 /// (dán ảnh rồi xóa khỏi nội dung, dán xong không lưu khóa học, hoặc khóa học / bài học đã bị xóa).
-/// Ảnh minh họa của bài luyện nghe (ListeningExercise.ImageUrls) và câu hỏi bài kiểm tra (QuizQuestion.ImageUrls) cũng được coi là đang dùng.
+/// Ảnh minh họa của bài luyện nghe (ListeningExercise.ImageUrls), câu hỏi bài kiểm tra (QuizQuestion.ImageUrls)
+/// và ảnh trong nội dung bài đọc hiểu / ngữ pháp (StudyArticle.Content) cũng được coi là đang dùng.
 /// Chỉ xóa file cũ hơn <see cref="MinAge"/> để không đụng ảnh Admin đang soạn dở.
 /// </summary>
 public class LessonContentImageCleanupService : BackgroundService
@@ -69,6 +70,17 @@ public class LessonContentImageCleanupService : BackgroundService
             .SelectMany(l => LessonContentImageService.PublicIdInContentRegex.Matches(l.Content ?? string.Empty))
             .Select(m => $"{LessonContentImageService.CloudinaryFolder}/{m.Groups[1].Value.ToLowerInvariant()}")
             .ToHashSet();
+
+        // Ảnh chèn trong nội dung bài đọc hiểu / ngữ pháp
+        foreach (var articles in new[] { _context.ReadingLessons, _context.GrammarLessons })
+        {
+            var contents = await articles
+                .Find(FilterDefinition<StudyArticle>.Empty)
+                .Project(x => x.Content)
+                .ToListAsync(ct);
+            foreach (var m in contents.SelectMany(c => LessonContentImageService.PublicIdInContentRegex.Matches(c ?? string.Empty)))
+                inUse.Add($"{LessonContentImageService.CloudinaryFolder}/{m.Groups[1].Value.ToLowerInvariant()}");
+        }
 
         // Ảnh minh họa của bài luyện nghe cũng nằm trong folder lesson-content/
         var listeningImages = await _context.ListeningExercises

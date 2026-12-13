@@ -7,8 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace GoJapanBE.Controllers;
 
 /// <summary>
-/// Admin quản lý bài luyện nghe và chữ Kanji của khóa học.
-/// Route: /api/admin/courses/{courseId}/listening, /api/admin/courses/{courseId}/kanji
+/// Admin quản lý bài luyện nghe, chữ Kanji, bài đọc hiểu, bài ngữ pháp của khóa học.
+/// Route: /api/admin/courses/{courseId}/listening, .../kanji, .../reading, .../grammar
 /// </summary>
 [ApiController]
 [Route("api/admin/courses/{courseId}")]
@@ -89,5 +89,39 @@ public class AdminPracticeController : ControllerBase
     {
         var (success, error, deleted) = await _practiceService.DeleteManyKanjiAsync(courseId, request.Ids);
         return success ? Ok(new { message = $"Đã xóa {deleted} chữ Kanji.", deleted }) : BadRequest(new ApiErrorResponse(error!));
+    }
+
+    // ── Đọc hiểu / Ngữ pháp: kind = reading | grammar ──
+
+    [HttpGet("{kind:" + StudyArticleKinds.RouteConstraint + "}")]
+    public async Task<IActionResult> ListArticles(string courseId, string kind) =>
+        Ok(await _practiceService.ListAdminArticlesAsync(kind, courseId));
+
+    [HttpGet("{kind:" + StudyArticleKinds.RouteConstraint + "}/{id}")]
+    public async Task<IActionResult> GetArticle(string courseId, string kind, string id)
+    {
+        var item = await _practiceService.GetAdminArticleAsync(kind, courseId, id);
+        return item is null ? NotFound(new ApiErrorResponse($"Không tìm thấy {StudyArticleKinds.Label(kind)}.")) : Ok(item);
+    }
+
+    [HttpPost("{kind:" + StudyArticleKinds.RouteConstraint + "}")]
+    public async Task<IActionResult> CreateArticle(string courseId, string kind, [FromBody] UpsertStudyArticleRequest request)
+    {
+        var (success, error, response) = await _practiceService.CreateArticleAsync(kind, courseId, request);
+        return success ? Ok(response) : BadRequest(new ApiErrorResponse(error!));
+    }
+
+    [HttpPut("{kind:" + StudyArticleKinds.RouteConstraint + "}/{id}")]
+    public async Task<IActionResult> UpdateArticle(string courseId, string kind, string id, [FromBody] UpsertStudyArticleRequest request)
+    {
+        var (success, error, response) = await _practiceService.UpdateArticleAsync(kind, courseId, id, request);
+        return success ? Ok(response) : BadRequest(new ApiErrorResponse(error!));
+    }
+
+    [HttpDelete("{kind:" + StudyArticleKinds.RouteConstraint + "}/{id}")]
+    public async Task<IActionResult> DeleteArticle(string courseId, string kind, string id)
+    {
+        var (success, error) = await _practiceService.DeleteArticleAsync(kind, courseId, id);
+        return success ? Ok(new { message = $"Đã xóa {StudyArticleKinds.Label(kind)}." }) : BadRequest(new ApiErrorResponse(error!));
     }
 }

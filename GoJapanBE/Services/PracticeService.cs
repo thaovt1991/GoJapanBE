@@ -5,7 +5,7 @@ using MongoDB.Driver;
 
 namespace GoJapanBE.Services;
 
-/// <summary>Luyện nghe + Luyện Kanji theo khóa học.</summary>
+/// <summary>Luyện nghe, Luyện Kanji, Đọc hiểu, Ngữ pháp theo khóa học.</summary>
 public interface IPracticeService
 {
     // ── Luyện nghe: Admin ──
@@ -27,12 +27,24 @@ public interface IPracticeService
 
     // ── Kanji: học viên ──
     Task<(bool Success, string? Error, List<KanjiItemDto>? Items)> ListStudentKanjiAsync(string courseId, string userId, string role);
+
+    // ── Đọc hiểu / Ngữ pháp (kind: xem StudyArticleKinds) ──
+    Task<List<StudyArticleDto>> ListAdminArticlesAsync(string kind, string courseId);
+    Task<StudyArticleDto?> GetAdminArticleAsync(string kind, string courseId, string id);
+    Task<(bool Success, string? Error, StudyArticleDto? Response)> CreateArticleAsync(string kind, string courseId, UpsertStudyArticleRequest request);
+    Task<(bool Success, string? Error, StudyArticleDto? Response)> UpdateArticleAsync(string kind, string courseId, string id, UpsertStudyArticleRequest request);
+    Task<(bool Success, string? Error)> DeleteArticleAsync(string kind, string courseId, string id);
+    Task<(bool Success, string? Error, List<StudyArticleDto>? Items)> ListStudentArticlesAsync(string kind, string courseId, string userId, string role);
 }
 
 public class PracticeService : IPracticeService
 {
     private const int MaxTextLength = 20_000;
     private const int MaxListeningImages = 20;
+    /// <summary>Số câu hỏi tối đa / bài — khớp FE (MAX_PRACTICE_QUESTIONS).</summary>
+    private const int MaxQuestions = 100;
+    /// <summary>Độ dài tối đa nội dung HTML bài đọc hiểu / ngữ pháp (ảnh là link, không nhúng base64).</summary>
+    private const int MaxArticleContentLength = 500_000;
 
     private readonly IMongoDbContext _context;
     private readonly IContentImageCleaner _imageCleaner;
@@ -148,8 +160,15 @@ public class PracticeService : IPracticeService
                 return ("Link ảnh không hợp lệ (phải bắt đầu bằng http:// hoặc https://).", null);
         }
 
+        return ValidateQuestions(request.Questions);
+    }
+
+    /// <summary>Kiểm tra câu trắc nghiệm tự luyện — dùng chung cho luyện nghe, đọc hiểu, ngữ pháp.</summary>
+    private static (string? Error, List<ListeningQuestion>? Questions) ValidateQuestions(
+        List<UpsertListeningQuestionRequest>? requestQuestions)
+    {
         var questions = new List<ListeningQuestion>();
-        var requests = request.Questions ?? [];
+        var requests = requestQuestions ?? [];
         for (var i = 0; i < requests.Count; i++)
         {
             var q = requests[i];
@@ -229,6 +248,138 @@ public class PracticeService : IPracticeService
         x.ImageUrls ?? [],
         x.CreatedAt,
         x.UpdatedAt);
+
+    // ════════════════════ Đọc hiểu / Ngữ pháp ════════════════════
+
+    public async Task<List<StudyArticleDto>> ListAdminArticlesAsync(string kind, string courseId)
+    {
+        var items = await Articles(kind)
+            .Find(x => x.CourseId == courseId)
+            .SortBy(x => x.Order).ThenBy(x => x.CreatedAt)
+            .ToListAsync();
+        return items.Select(MapArticle).ToList();
+    }
+
+    public async Task<StudyArticleDto?> GetAdminArticleAsync(string kind, string courseId, string id)
+    {
+        var item = await FindArticleAsync(kind, courseId, id);
+        return item is null ? null : MapArticle(item);
+    }
+
+    public async Task<(bool Success, string? Error, StudyArticleDto? Response)> CreateArticleAsync(
+        string kind, string courseId, UpsertStudyArticleRequest request)
+    {
+        if (!await CourseExistsAsync(courseId))
+            return (false, "Không tìm thấy khóa học.", null);
+
+        var (error, questions) = ValidateArticle(kind, request);
+        if (error is not null) return (false, error, null);
+
+        var item = new StudyArticle { CourseId = courseId, CreatedAt = DateTime.UtcNow };
+        ApplyArticle(item, request, questions!);
+
+        await Articles(kind).InsertOneAsync(item);
+        return (true, null, MapArticle(item));
+    }
+
+    public async Task<(bool Success, string? Error, StudyArticleDto? Response)> UpdateArticleAsync(
+        string kind, string courseId, string id, UpsertStudyArticleRequest request)
+    {
+        var item = await FindArticleAsync(kind, courseId, id);
+        if (item is null)
+            return (false, $"Không tìm thấy {StudyArticleKinds.Label(kind)}.", null);
+
+        var (error, questions) = ValidateArticle(kind, request);
+        if (error is not null) return (false, error, null);
+
+        // Ảnh bị gỡ khỏi nội dung do job LessonContentImageCleanupService dọn (giống nội dung bài học)
+        ApplyArticle(item, request, questions!);
+        await Articles(kind).ReplaceOneAsync(x => x.Id == item.Id, item);
+        return (true, null, MapArticle(item));
+    }
+
+    public async Task<(bool Success, string? Error)> DeleteArticleAsync(string kind, string courseId, string id)
+    {
+        var notFound = $"Không tìm thấy {StudyArticleKinds.Label(kind)}.";
+        if (!IsObjectId(id)) return (false, notFound);
+
+        var result = await Articles(kind).DeleteOneAsync(x => x.Id == id && x.CourseId == courseId);
+        return result.DeletedCount == 0 ? (false, notFound) : (true, null);
+    }
+
+    public async Task<(bool Success, string? Error, List<StudyArticleDto>? Items)> ListStudentArticlesAsync(
+        string kind, string courseId, string userId, string role)
+    {
+        if (!await CanAccessCourseAsync(courseId, userId, role))
+            return (false, "Bạn không có quyền truy cập khóa học này.", null);
+
+        var items = await Articles(kind)
+            .Find(x => x.CourseId == courseId && x.IsPublished)
+            .SortBy(x => x.Order).ThenBy(x => x.CreatedAt)
+            .ToListAsync();
+        return (true, null, items.Select(MapArticle).ToList());
+    }
+
+    private IMongoCollection<StudyArticle> Articles(string kind) => kind switch
+    {
+        StudyArticleKinds.Reading => _context.ReadingLessons,
+        StudyArticleKinds.Grammar => _context.GrammarLessons,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Loại bài không hợp lệ.")
+    };
+
+    private async Task<StudyArticle?> FindArticleAsync(string kind, string courseId, string id) =>
+        !IsObjectId(id)
+            ? null
+            : await Articles(kind).Find(x => x.Id == id && x.CourseId == courseId).FirstOrDefaultAsync();
+
+    private static (string? Error, List<ListeningQuestion>? Questions) ValidateArticle(
+        string kind, UpsertStudyArticleRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Title))
+            return ("Tiêu đề không được để trống.", null);
+        if (request.Title.Trim().Length > 200)
+            return ("Tiêu đề tối đa 200 ký tự.", null);
+        if ((request.Description?.Trim().Length ?? 0) > 1000)
+            return ("Mô tả tối đa 1000 ký tự.", null);
+        if (string.IsNullOrWhiteSpace(request.Content))
+            return ($"Nội dung {StudyArticleKinds.Label(kind)} không được để trống.", null);
+        if (request.Content.Length > MaxArticleContentLength)
+            return ("Nội dung quá dài.", null);
+        if ((request.Questions?.Count ?? 0) > MaxQuestions)
+            return ($"Tối đa {MaxQuestions} câu hỏi cho một bài.", null);
+
+        return ValidateQuestions(request.Questions);
+    }
+
+    private static void ApplyArticle(StudyArticle item, UpsertStudyArticleRequest request, List<ListeningQuestion> questions)
+    {
+        item.Title = request.Title.Trim();
+        item.Description = request.Description?.Trim() ?? string.Empty;
+        item.Content = request.Content;
+        item.Order = request.Order;
+        item.IsPublished = request.IsPublished;
+        item.Questions = questions;
+        item.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private static StudyArticleDto MapArticle(StudyArticle x) => new(
+        x.Id,
+        x.CourseId,
+        x.Title,
+        x.Description,
+        x.Content,
+        x.Order,
+        x.IsPublished,
+        x.Questions.Select(MapQuestion).ToList(),
+        x.CreatedAt,
+        x.UpdatedAt);
+
+    private static ListeningQuestionDto MapQuestion(ListeningQuestion q) => new(
+        q.QuestionId,
+        q.Content,
+        q.Options.Select(o => new QuizOptionDto(o.OptionId, o.Text)).ToList(),
+        q.CorrectOptionId,
+        q.Explanation);
 
     // ════════════════════ Kanji ════════════════════
 
