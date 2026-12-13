@@ -35,12 +35,19 @@ public interface IQuizService
 
 public class QuizService : IQuizService
 {
-    private readonly IMongoDbContext _context;
+    private const int MaxQuestionImages = 10;
 
-    public QuizService(IMongoDbContext context)
+    private readonly IMongoDbContext _context;
+    private readonly IContentImageCleaner _imageCleaner;
+
+    public QuizService(IMongoDbContext context, IContentImageCleaner imageCleaner)
     {
         _context = context;
+        _imageCleaner = imageCleaner;
     }
+
+    private static IEnumerable<string> ImagesOf(Quiz quiz) =>
+        quiz.Questions.SelectMany(q => q.ImageUrls ?? []);
 
     public async Task<(bool Success, string? Error, QuizAdminDto? Response)> CreateQuizAsync(
         string courseId, CreateQuizRequest request)
@@ -106,20 +113,25 @@ public class QuizService : IQuizService
         quiz.PassingScorePercent = request.PassingScorePercent;
         quiz.Order = request.Order;
         quiz.IsPublished = request.IsPublished;
+        var oldImages = ImagesOf(quiz).ToList();
         quiz.Questions = MapQuestions(request.Questions);
         quiz.UpdatedAt = DateTime.UtcNow;
 
         await _context.Quizzes.ReplaceOneAsync(q => q.Id == quiz.Id, quiz);
+
+        // Ảnh bị gỡ khỏi đề → xóa luôn file trên Cloudinary (chỉ sau khi lưu thành công)
+        await _imageCleaner.DeleteIfUnusedAsync(oldImages.Except(ImagesOf(quiz)));
         return (true, null, MapAdminDto(quiz));
     }
 
     public async Task<(bool Success, string? Error)> DeleteQuizAsync(string courseId, string quizId)
     {
-        var result = await _context.Quizzes.DeleteOneAsync(q => q.Id == quizId && q.CourseId == courseId);
-        if (result.DeletedCount == 0)
+        var deleted = await _context.Quizzes.FindOneAndDeleteAsync(q => q.Id == quizId && q.CourseId == courseId);
+        if (deleted is null)
             return (false, "Không tìm thấy bài kiểm tra.");
 
         await _context.QuizAttempts.DeleteManyAsync(a => a.QuizId == quizId);
+        await _imageCleaner.DeleteIfUnusedAsync(ImagesOf(deleted));
         return (true, null);
     }
 
@@ -545,6 +557,17 @@ public class QuizService : IQuizService
             if (q.Points < 1)
                 return "Điểm mỗi câu phải >= 1.";
 
+            var images = q.ImageUrls ?? [];
+            if (images.Count > MaxQuestionImages)
+                return $"Mỗi câu hỏi tối đa {MaxQuestionImages} ảnh.";
+            foreach (var url in images)
+            {
+                if (string.IsNullOrWhiteSpace(url)
+                    || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var imageUri)
+                    || (imageUri.Scheme != Uri.UriSchemeHttp && imageUri.Scheme != Uri.UriSchemeHttps))
+                    return "Link ảnh không hợp lệ (phải bắt đầu bằng http:// hoặc https://).";
+            }
+
             if (q.IsWriting)
             {
                 if (string.IsNullOrWhiteSpace(q.CorrectTextAnswer))
@@ -613,6 +636,7 @@ public class QuizService : IQuizService
                     Content = q.Content.Trim(),
                     AudioUrl = string.IsNullOrWhiteSpace(q.AudioUrl) ? null : q.AudioUrl.Trim(),
                     Passage = string.IsNullOrWhiteSpace(q.Passage) ? null : q.Passage.Trim(),
+                    ImageUrls = (q.ImageUrls ?? []).Select(u => u.Trim()).Distinct().ToList(),
                     IsWriting = q.IsWriting,
                     Options = q.IsWriting ? [] : options,
                     CorrectOptionId = q.IsWriting ? null : correctOptionId,
@@ -663,7 +687,8 @@ public class QuizService : IQuizService
         q.CorrectOptionId,
         q.CorrectTextAnswer,
         q.Points,
-        q.Order);
+        q.Order,
+        q.ImageUrls ?? []);
 
     private static QuizTakeDto MapTakeDto(Quiz quiz, QuizAttempt attempt)
     {
@@ -685,7 +710,8 @@ public class QuizService : IQuizService
                 q.IsWriting,
                 q.Options.Select(o => new QuizOptionDto(o.OptionId, o.Text)).ToList(),
                 q.Points,
-                q.Order))
+                q.Order,
+                q.ImageUrls ?? []))
             .ToList();
 
         return new QuizTakeDto(
@@ -726,7 +752,8 @@ public class QuizService : IQuizService
                     ans?.IsCorrect ?? false,
                     ans?.PointsEarned ?? 0,
                     q.Points,
-                    q.Order);
+                    q.Order,
+                    q.ImageUrls ?? []);
             })
             .ToList();
 

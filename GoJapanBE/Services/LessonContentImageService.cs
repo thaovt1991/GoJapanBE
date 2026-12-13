@@ -28,6 +28,19 @@ public class LessonContentImageService : ILessonContentImageService
         $@"/{CloudinaryFolder}/([a-f0-9]{{32}})",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    /// <summary>
+    /// PublicId "lesson-content/{guid}" (chữ thường) nếu URL là ảnh do hệ thống tải lên Cloudinary; link ngoài → null.
+    /// </summary>
+    public static string? PublicIdFromUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)
+            || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
+            || !uri.Host.EndsWith("cloudinary.com", StringComparison.OrdinalIgnoreCase))
+            return null;
+        var match = PublicIdInContentRegex.Match(uri.AbsolutePath);
+        return match.Success ? $"{CloudinaryFolder}/{match.Groups[1].Value.ToLowerInvariant()}" : null;
+    }
+
     private static readonly HashSet<string> ImageExtensions = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"];
 
     private static readonly Dictionary<string, string> ContentTypeExtensions = new(StringComparer.OrdinalIgnoreCase)

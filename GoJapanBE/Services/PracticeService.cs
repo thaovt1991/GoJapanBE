@@ -32,12 +32,15 @@ public interface IPracticeService
 public class PracticeService : IPracticeService
 {
     private const int MaxTextLength = 20_000;
+    private const int MaxListeningImages = 20;
 
     private readonly IMongoDbContext _context;
+    private readonly IContentImageCleaner _imageCleaner;
 
-    public PracticeService(IMongoDbContext context)
+    public PracticeService(IMongoDbContext context, IContentImageCleaner imageCleaner)
     {
         _context = context;
+        _imageCleaner = imageCleaner;
     }
 
     // ════════════════════ Luyện nghe ════════════════════
@@ -87,8 +90,12 @@ public class PracticeService : IPracticeService
         var (error, questions) = ValidateListening(request);
         if (error is not null) return (false, error, null);
 
+        var oldImages = item.ImageUrls ?? [];
         ApplyListening(item, request, questions!);
         await _context.ListeningExercises.ReplaceOneAsync(x => x.Id == item.Id, item);
+
+        // Ảnh bị gỡ khỏi bài → xóa luôn file trên Cloudinary (chỉ sau khi lưu thành công)
+        await _imageCleaner.DeleteIfUnusedAsync(oldImages.Except(item.ImageUrls));
         return (true, null, MapListening(item));
     }
 
@@ -96,8 +103,11 @@ public class PracticeService : IPracticeService
     {
         if (!IsObjectId(id)) return (false, "Không tìm thấy bài luyện nghe.");
 
-        var result = await _context.ListeningExercises.DeleteOneAsync(x => x.Id == id && x.CourseId == courseId);
-        return result.DeletedCount == 0 ? (false, "Không tìm thấy bài luyện nghe.") : (true, null);
+        var item = await _context.ListeningExercises.FindOneAndDeleteAsync(x => x.Id == id && x.CourseId == courseId);
+        if (item is null) return (false, "Không tìm thấy bài luyện nghe.");
+
+        await _imageCleaner.DeleteIfUnusedAsync(item.ImageUrls ?? []);
+        return (true, null);
     }
 
     public async Task<(bool Success, string? Error, List<ListeningExerciseDto>? Items)> ListStudentListeningAsync(
@@ -126,6 +136,17 @@ public class PracticeService : IPracticeService
             return ("Link audio / video không hợp lệ (phải bắt đầu bằng http:// hoặc https://).", null);
         if ((request.Transcript?.Length ?? 0) > MaxTextLength || (request.Translation?.Length ?? 0) > MaxTextLength)
             return ($"Lời thoại / bản dịch tối đa {MaxTextLength} ký tự.", null);
+
+        var images = request.ImageUrls ?? [];
+        if (images.Count > MaxListeningImages)
+            return ($"Bài luyện nghe tối đa {MaxListeningImages} ảnh.", null);
+        foreach (var url in images)
+        {
+            if (string.IsNullOrWhiteSpace(url)
+                || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var imageUri)
+                || (imageUri.Scheme != Uri.UriSchemeHttp && imageUri.Scheme != Uri.UriSchemeHttps))
+                return ("Link ảnh không hợp lệ (phải bắt đầu bằng http:// hoặc https://).", null);
+        }
 
         var questions = new List<ListeningQuestion>();
         var requests = request.Questions ?? [];
@@ -176,6 +197,7 @@ public class PracticeService : IPracticeService
         item.MediaType = ListeningMediaTypes.Normalize(request.MediaType);
         item.Transcript = request.Transcript?.Trim() ?? string.Empty;
         item.Translation = request.Translation?.Trim() ?? string.Empty;
+        item.ImageUrls = (request.ImageUrls ?? []).Select(u => u.Trim()).Distinct().ToList();
         item.Order = request.Order;
         item.IsPublished = request.IsPublished;
         item.Questions = questions;
@@ -204,6 +226,7 @@ public class PracticeService : IPracticeService
             q.Options.Select(o => new QuizOptionDto(o.OptionId, o.Text)).ToList(),
             q.CorrectOptionId,
             q.Explanation)).ToList(),
+        x.ImageUrls ?? [],
         x.CreatedAt,
         x.UpdatedAt);
 

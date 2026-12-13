@@ -8,6 +8,7 @@ namespace GoJapanBE.Services;
 /// <summary>
 /// Job nền chạy mỗi ngày: xóa ảnh trong folder Cloudinary "lesson-content/" không còn nội dung bài học nào dùng
 /// (dán ảnh rồi xóa khỏi nội dung, dán xong không lưu khóa học, hoặc khóa học / bài học đã bị xóa).
+/// Ảnh minh họa của bài luyện nghe (ListeningExercise.ImageUrls) và câu hỏi bài kiểm tra (QuizQuestion.ImageUrls) cũng được coi là đang dùng.
 /// Chỉ xóa file cũ hơn <see cref="MinAge"/> để không đụng ảnh Admin đang soạn dở.
 /// </summary>
 public class LessonContentImageCleanupService : BackgroundService
@@ -68,6 +69,24 @@ public class LessonContentImageCleanupService : BackgroundService
             .SelectMany(l => LessonContentImageService.PublicIdInContentRegex.Matches(l.Content ?? string.Empty))
             .Select(m => $"{LessonContentImageService.CloudinaryFolder}/{m.Groups[1].Value.ToLowerInvariant()}")
             .ToHashSet();
+
+        // Ảnh minh họa của bài luyện nghe cũng nằm trong folder lesson-content/
+        var listeningImages = await _context.ListeningExercises
+            .Find(FilterDefinition<ListeningExercise>.Empty)
+            .Project(x => x.ImageUrls)
+            .ToListAsync(ct);
+        // ... và ảnh minh họa của câu hỏi bài kiểm tra
+        var quizQuestions = await _context.Quizzes
+            .Find(FilterDefinition<Quiz>.Empty)
+            .Project(x => x.Questions)
+            .ToListAsync(ct);
+        var quizImages = quizQuestions.SelectMany(l => l ?? []).SelectMany(q => q.ImageUrls ?? []);
+
+        foreach (var url in listeningImages.SelectMany(l => l ?? []).Concat(quizImages))
+        {
+            var publicId = LessonContentImageService.PublicIdFromUrl(url);
+            if (publicId is not null) inUse.Add(publicId);
+        }
 
         var cutoff = DateTime.UtcNow - MinAge;
         var orphans = new List<string>();

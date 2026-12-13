@@ -48,6 +48,12 @@ public class QuizQuestion
     /// <summary>Đoạn văn đọc hiểu (ReadingWriting).</summary>
     public string? Passage { get; set; }
 
+    /// <summary>
+    /// Ảnh minh họa của câu (câu Nghe, vd "nhìn tranh chọn đáp án"), theo thứ tự hiển thị.
+    /// Ảnh tải lên nằm ở folder Cloudinary "lesson-content/". Câu cũ không có trường → rỗng.
+    /// </summary>
+    public List<string> ImageUrls { get; set; } = [];
+
     /// <summary>true = câu trả lời viết (chấm theo CorrectTextAnswer).</summary>
     public bool IsWriting { get; set; }
 

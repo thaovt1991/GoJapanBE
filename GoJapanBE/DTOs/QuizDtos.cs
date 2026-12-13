@@ -32,7 +32,9 @@ public record UpsertQuizQuestionRequest(
     string? CorrectOptionId,
     string? CorrectTextAnswer,
     int Points,
-    int Order);
+    int Order,
+    // Ảnh minh họa theo thứ tự hiển thị (null = không có ảnh)
+    List<string>? ImageUrls = null);
 
 public record UpsertQuizOptionRequest(string? OptionId, string Text);
 
@@ -48,7 +50,8 @@ public record QuizQuestionAdminDto(
     string? CorrectOptionId,
     string? CorrectTextAnswer,
     int Points,
-    int Order);
+    int Order,
+    List<string> ImageUrls);
 
 public record QuizAdminDto(
     string Id,
@@ -100,7 +103,8 @@ public record QuizQuestionStudentDto(
     bool IsWriting,
     List<QuizOptionDto> Options,
     int Points,
-    int Order);
+    int Order,
+    List<string> ImageUrls);
 
 public record QuizTakeDto(
     string AttemptId,
@@ -134,7 +138,8 @@ public record QuizAnswerResultDto(
     bool IsCorrect,
     double PointsEarned,
     int Points,
-    int Order);
+    int Order,
+    List<string> ImageUrls);
 
 public record QuizResultDto(
     string AttemptId,

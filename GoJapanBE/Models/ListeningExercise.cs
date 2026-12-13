@@ -29,6 +29,12 @@ public class ListeningExercise
     /// <summary>Bản dịch tiếng Việt của lời thoại.</summary>
     public string Translation { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Ảnh minh họa của bài (theo thứ tự hiển thị). Ảnh tải lên nằm ở folder Cloudinary "lesson-content/",
+    /// được <see cref="Services.LessonContentImageCleanupService"/> coi là đang dùng. Bài cũ không có trường → rỗng.
+    /// </summary>
+    public List<string> ImageUrls { get; set; } = [];
+
     public int Order { get; set; }
 
     public bool IsPublished { get; set; }

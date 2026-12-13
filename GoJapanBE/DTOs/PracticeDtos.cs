@@ -12,7 +12,9 @@ public record UpsertListeningRequest(
     string? Translation,
     int Order,
     bool IsPublished,
-    List<UpsertListeningQuestionRequest>? Questions);
+    List<UpsertListeningQuestionRequest>? Questions,
+    // Ảnh minh họa theo thứ tự hiển thị (null = không có ảnh)
+    List<string>? ImageUrls = null);
 
 public record UpsertListeningQuestionRequest(
     string? QuestionId,
@@ -43,6 +45,7 @@ public record ListeningExerciseDto(
     int Order,
     bool IsPublished,
     List<ListeningQuestionDto> Questions,
+    List<string> ImageUrls,
     DateTime CreatedAt,
     DateTime UpdatedAt);
 
