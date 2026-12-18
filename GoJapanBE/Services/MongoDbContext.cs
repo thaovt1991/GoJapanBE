@@ -21,6 +21,9 @@ public interface IMongoDbContext
     IMongoCollection<KanjiItem> KanjiItems { get; }
     IMongoCollection<StudyArticle> ReadingLessons { get; }
     IMongoCollection<StudyArticle> GrammarLessons { get; }
+    IMongoCollection<StudyArticle> KanjiExercises { get; }
+    IMongoCollection<PracticeSubmission> PracticeSubmissions { get; }
+    IEnumerable<IMongoCollection<StudyArticle>> StudyArticleCollections { get; }
 }
 
 public class MongoDbContext : IMongoDbContext
@@ -44,6 +47,8 @@ public class MongoDbContext : IMongoDbContext
         KanjiItems = database.GetCollection<KanjiItem>("KanjiItems");
         ReadingLessons = database.GetCollection<StudyArticle>("ReadingLessons");
         GrammarLessons = database.GetCollection<StudyArticle>("GrammarLessons");
+        KanjiExercises = database.GetCollection<StudyArticle>("KanjiExercises");
+        PracticeSubmissions = database.GetCollection<PracticeSubmission>("PracticeSubmissions");
 
         // ── Unique index trên CourseId — đảm bảo mã khóa học Admin nhập không trùng ──
         var courseIdIndex = new CreateIndexModel<Course>(
@@ -122,15 +127,29 @@ public class MongoDbContext : IMongoDbContext
                 .Ascending(x => x.CourseId)
                 .Ascending(x => x.Order)));
 
-        // ── Đọc hiểu / Ngữ pháp: liệt kê theo khóa học + thứ tự ──
-        foreach (var articles in new[] { ReadingLessons, GrammarLessons })
+        // ── Đọc hiểu / Ngữ pháp / Bài tập Kanji: liệt kê theo khóa học + thứ tự ──
+        foreach (var articles in new[] { ReadingLessons, GrammarLessons, KanjiExercises })
         {
             articles.Indexes.CreateOne(new CreateIndexModel<StudyArticle>(
                 Builders<StudyArticle>.IndexKeys
                     .Ascending(x => x.CourseId)
                     .Ascending(x => x.Order)));
         }
+
+        // ── Bài tập đã nộp: học viên xem bài của mình, giáo viên lọc theo khóa ──
+        PracticeSubmissions.Indexes.CreateOne(new CreateIndexModel<PracticeSubmission>(
+            Builders<PracticeSubmission>.IndexKeys
+                .Ascending(x => x.CourseId)
+                .Ascending(x => x.UserId)
+                .Descending(x => x.StartedAt)));
+        PracticeSubmissions.Indexes.CreateOne(new CreateIndexModel<PracticeSubmission>(
+            Builders<PracticeSubmission>.IndexKeys
+                .Ascending(x => x.CourseId)
+                .Descending(x => x.SubmittedAt)));
     }
+
+    /// <summary>Các collection dùng model StudyArticle (nội dung HTML có thể chứa ảnh).</summary>
+    public IEnumerable<IMongoCollection<StudyArticle>> StudyArticleCollections => [ReadingLessons, GrammarLessons, KanjiExercises];
 
     public IMongoCollection<User> Users { get; }
     public IMongoCollection<Course> Courses { get; }
@@ -147,4 +166,6 @@ public class MongoDbContext : IMongoDbContext
     public IMongoCollection<KanjiItem> KanjiItems { get; }
     public IMongoCollection<StudyArticle> ReadingLessons { get; }
     public IMongoCollection<StudyArticle> GrammarLessons { get; }
+    public IMongoCollection<StudyArticle> KanjiExercises { get; }
+    public IMongoCollection<PracticeSubmission> PracticeSubmissions { get; }
 }

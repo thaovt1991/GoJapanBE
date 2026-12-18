@@ -7,8 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace GoJapanBE.Controllers;
 
 /// <summary>
-/// Admin quản lý bài luyện nghe, chữ Kanji, bài đọc hiểu, bài ngữ pháp của khóa học.
-/// Route: /api/admin/courses/{courseId}/listening, .../kanji, .../reading, .../grammar
+/// Admin quản lý bài luyện nghe, chữ Kanji, bài tập Kanji, bài đọc hiểu, bài ngữ pháp của khóa học, và đánh giá bài tập học viên nộp.
+/// Route: /api/admin/courses/{courseId}/listening, .../kanji, .../kanji-exercise, .../reading, .../grammar, .../practice-submissions
 /// </summary>
 [ApiController]
 [Route("api/admin/courses/{courseId}")]
@@ -16,10 +16,12 @@ namespace GoJapanBE.Controllers;
 public class AdminPracticeController : ControllerBase
 {
     private readonly IPracticeService _practiceService;
+    private readonly IPracticeSubmissionService _submissionService;
 
-    public AdminPracticeController(IPracticeService practiceService)
+    public AdminPracticeController(IPracticeService practiceService, IPracticeSubmissionService submissionService)
     {
         _practiceService = practiceService;
+        _submissionService = submissionService;
     }
 
     // ── Luyện nghe ──
@@ -91,7 +93,7 @@ public class AdminPracticeController : ControllerBase
         return success ? Ok(new { message = $"Đã xóa {deleted} chữ Kanji.", deleted }) : BadRequest(new ApiErrorResponse(error!));
     }
 
-    // ── Đọc hiểu / Ngữ pháp: kind = reading | grammar ──
+    // ── Đọc hiểu / Ngữ pháp / Bài tập Kanji: kind = reading | grammar | kanji-exercise ──
 
     [HttpGet("{kind:" + StudyArticleKinds.RouteConstraint + "}")]
     public async Task<IActionResult> ListArticles(string courseId, string kind) =>
@@ -123,5 +125,28 @@ public class AdminPracticeController : ControllerBase
     {
         var (success, error) = await _practiceService.DeleteArticleAsync(kind, courseId, id);
         return success ? Ok(new { message = $"Đã xóa {StudyArticleKinds.Label(kind)}." }) : BadRequest(new ApiErrorResponse(error!));
+    }
+
+    // ── Bài tập học viên đã nộp ──
+
+    /// <summary>GET — Danh sách bài nộp (lọc loại, bài, học viên, trạng thái đánh giá).</summary>
+    [HttpGet("practice-submissions")]
+    public async Task<IActionResult> ListSubmissions(string courseId, [FromQuery] AdminPracticeSubmissionsQuery query) =>
+        Ok(await _submissionService.ListAdminAsync(courseId, query));
+
+    [HttpGet("practice-submissions/{submissionId}")]
+    public async Task<IActionResult> GetSubmission(string courseId, string submissionId)
+    {
+        var item = await _submissionService.GetAdminAsync(courseId, submissionId);
+        return item is null ? NotFound(new ApiErrorResponse("Không tìm thấy bài nộp.")) : Ok(item);
+    }
+
+    /// <summary>PUT — Giáo viên chấm điểm / nhận xét bài nộp.</summary>
+    [HttpPut("practice-submissions/{submissionId}/review")]
+    public async Task<IActionResult> ReviewSubmission(string courseId, string submissionId, [FromBody] ReviewPracticeSubmissionRequest request)
+    {
+        var reviewerId = User.FindFirst("UserId")?.Value ?? string.Empty;
+        var (success, error, response) = await _submissionService.ReviewAsync(courseId, submissionId, reviewerId, request);
+        return success ? Ok(response) : BadRequest(new ApiErrorResponse(error!));
     }
 }

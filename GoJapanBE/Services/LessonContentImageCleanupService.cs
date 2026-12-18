@@ -71,8 +71,8 @@ public class LessonContentImageCleanupService : BackgroundService
             .Select(m => $"{LessonContentImageService.CloudinaryFolder}/{m.Groups[1].Value.ToLowerInvariant()}")
             .ToHashSet();
 
-        // Ảnh chèn trong nội dung bài đọc hiểu / ngữ pháp
-        foreach (var articles in new[] { _context.ReadingLessons, _context.GrammarLessons })
+        // Ảnh chèn trong nội dung bài đọc hiểu / ngữ pháp / bài tập Kanji
+        foreach (var articles in _context.StudyArticleCollections)
         {
             var contents = await articles
                 .Find(FilterDefinition<StudyArticle>.Empty)

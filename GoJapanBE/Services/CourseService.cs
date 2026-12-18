@@ -275,6 +275,7 @@ public class CourseService : ICourseService
 
         await _context.Quizzes.DeleteManyAsync(q => q.CourseId == id);
         await _context.QuizAttempts.DeleteManyAsync(a => a.CourseId == id);
+        await _context.PracticeSubmissions.DeleteManyAsync(s => s.CourseId == id);
         // Xóa file trên Cloudinary (theo folder khóa) + bản ghi DB
         await _courseFileService.DeleteAllCourseFilesAsync(id);
         await _context.LearningProgresses.DeleteManyAsync(p => p.CourseId == id);

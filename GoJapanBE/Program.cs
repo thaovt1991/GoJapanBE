@@ -60,6 +60,7 @@ builder.Services.AddScoped<IRegistrationService, RegistrationService>();
 builder.Services.AddScoped<IQuizService, QuizService>();
 builder.Services.AddScoped<IContentImageCleaner, ContentImageCleaner>();
 builder.Services.AddScoped<IPracticeService, PracticeService>();
+builder.Services.AddScoped<IPracticeSubmissionService, PracticeSubmissionService>();
 builder.Services.AddScoped<IChatService, ChatService>();
 builder.Services.AddScoped<IKnowledgeService, KnowledgeService>();
 builder.Services.AddScoped<ILiveSessionService, LiveSessionService>();

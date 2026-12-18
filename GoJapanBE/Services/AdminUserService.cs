@@ -560,6 +560,7 @@ public class AdminUserService : IAdminUserService
         await _context.LearningProgresses.DeleteManyAsync(p => p.UserId == userId, ct);
         await _context.CourseRegistrations.DeleteManyAsync(r => r.UserId == userId, ct);
         await _context.QuizAttempts.DeleteManyAsync(a => a.UserId == userId, ct);
+        await _context.PracticeSubmissions.DeleteManyAsync(s => s.UserId == userId, ct);
         await _context.ChatMessages.DeleteManyAsync(m => m.SenderId == userId || m.ReceiverId == userId, ct);
 
         // ── Bình luận kiến thức: giảm CommentCount của từng bài trước khi xóa ──

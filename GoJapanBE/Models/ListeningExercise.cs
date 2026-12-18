@@ -39,7 +39,10 @@ public class ListeningExercise
 
     public bool IsPublished { get; set; }
 
-    /// <summary>Câu hỏi trắc nghiệm tự luyện (có thể rỗng).</summary>
+    /// <summary>Thời gian làm bài tập (phút), 0 = không giới hạn. Bài cũ không có trường → 0.</summary>
+    public int TimeLimitMinutes { get; set; }
+
+    /// <summary>Câu hỏi bài tập (có thể rỗng). Học viên chỉ xem đáp án sau khi nộp bài.</summary>
     public List<ListeningQuestion> Questions { get; set; } = [];
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -57,6 +60,6 @@ public class ListeningQuestion
 
     public string CorrectOptionId { get; set; } = string.Empty;
 
-    /// <summary>Giải thích đáp án (hiện sau khi học viên chọn).</summary>
+    /// <summary>Giải thích đáp án (hiện sau khi học viên nộp bài).</summary>
     public string Explanation { get; set; } = string.Empty;
 }

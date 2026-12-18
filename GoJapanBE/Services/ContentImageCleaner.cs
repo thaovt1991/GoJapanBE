@@ -71,7 +71,7 @@ public class ContentImageCleaner : IContentImageCleaner
                 .ToList();
             var contentFilter = Builders<StudyArticle>.Filter.Or(candidateGuids.Select(g =>
                 Builders<StudyArticle>.Filter.Regex(x => x.Content, new MongoDB.Bson.BsonRegularExpression(g, "i"))));
-            foreach (var articles in new[] { _context.ReadingLessons, _context.GrammarLessons })
+            foreach (var articles in _context.StudyArticleCollections)
             {
                 var contents = await articles.Find(contentFilter).Project(x => x.Content).ToListAsync();
                 foreach (var m in contents.SelectMany(c => LessonContentImageService.PublicIdInContentRegex.Matches(c ?? string.Empty)))
