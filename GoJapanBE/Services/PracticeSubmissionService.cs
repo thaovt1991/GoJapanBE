@@ -1,6 +1,8 @@
 using GoJapanBE.Constants;
 using GoJapanBE.DTOs;
+using GoJapanBE.Hubs;
 using GoJapanBE.Models;
+using Microsoft.AspNetCore.SignalR;
 using MongoDB.Driver;
 
 namespace GoJapanBE.Services;
@@ -8,7 +10,7 @@ namespace GoJapanBE.Services;
 /// <summary>
 /// Làm / nộp bài tập (luyện nghe, đọc hiểu, ngữ pháp, bài tập Kanji) và giáo viên đánh giá bài nộp.
 /// Luồng: Bắt đầu (tạo lượt, server giữ giờ bắt đầu) → lưu nháp câu trả lời → Nộp bài hoặc hết giờ (tự nộp bằng bản nháp)
-/// → học viên xem đáp án / giải thích → giáo viên chấm lại điểm, ghi nhận xét.
+/// → học viên xem đáp án / giải thích → giáo viên chấm lại điểm, ghi nhận xét (báo real-time cho học viên).
 /// </summary>
 public interface IPracticeSubmissionService
 {
@@ -30,11 +32,21 @@ public class PracticeSubmissionService : IPracticeSubmissionService
     private const int MaxCommentLength = 5000;
     private const int MaxAdminListSize = 500;
 
-    private readonly IMongoDbContext _context;
+    /// <summary>Loại thông báo gửi học viên khi giáo viên đánh giá bài tập.</summary>
+    public const string ReviewedNotificationType = "Practice_Reviewed";
 
-    public PracticeSubmissionService(IMongoDbContext context)
+    private readonly IMongoDbContext _context;
+    private readonly IHubContext<ChatHub> _hubContext;
+    private readonly ILogger<PracticeSubmissionService> _logger;
+
+    public PracticeSubmissionService(
+        IMongoDbContext context,
+        IHubContext<ChatHub> hubContext,
+        ILogger<PracticeSubmissionService> logger)
     {
         _context = context;
+        _hubContext = hubContext;
+        _logger = logger;
     }
 
     /// <summary>Nội dung bài cần cho làm / chấm: tiêu đề, thời gian, câu hỏi (+ lời thoại nếu là luyện nghe).</summary>
@@ -239,6 +251,7 @@ public class PracticeSubmissionService : IPracticeSubmissionService
             return (false, $"Nhận xét tối đa {MaxCommentLength} ký tự.", null);
 
         var reviewer = await _context.Users.Find(u => u.Id == reviewerId).FirstOrDefaultAsync();
+        var isUpdate = submission.ReviewedAt is not null;
         submission.TeacherScore = request.TeacherScore is double teacherScore ? Math.Round(teacherScore, 1) : null;
         submission.TeacherComment = comment;
         submission.ReviewedAt = DateTime.UtcNow;
@@ -251,8 +264,47 @@ public class PracticeSubmissionService : IPracticeSubmissionService
                 .Set(x => x.ReviewedAt, submission.ReviewedAt)
                 .Set(x => x.ReviewedByName, submission.ReviewedByName));
 
+        await NotifyReviewedAsync(submission, isUpdate);
+
         var users = await LoadUsersAsync([submission.UserId]);
         return (true, null, MapSummary(submission, users));
+    }
+
+    /// <summary>
+    /// Báo real-time (SignalR) cho học viên: giáo viên vừa đánh giá / cập nhật đánh giá bài tập.
+    /// Học viên không online thì không nhận được — vẫn thấy nhãn "đã nhận xét" khi mở lại bài.
+    /// </summary>
+    private async Task NotifyReviewedAsync(PracticeSubmission submission, bool isUpdate)
+    {
+        try
+        {
+            var courseName = await _context.Courses
+                .Find(c => c.CourseId == submission.CourseId)
+                .Project(c => c.Title)
+                .FirstOrDefaultAsync();
+            var teacher = string.IsNullOrWhiteSpace(submission.ReviewedByName) ? "Giáo viên" : $"Giáo viên {submission.ReviewedByName}";
+            var score = (submission.TeacherScore ?? submission.AutoScore).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+            var action = isUpdate ? "đã cập nhật nhận xét" : "đã nhận xét";
+            var content = $"{teacher} {action} {PracticeKinds.Label(submission.Kind)} \"{submission.ExerciseTitle}\" — điểm {score}/10.";
+
+            var notification = new StudentNotificationDto(
+                ReviewedNotificationType,
+                submission.ReviewedByName ?? "Giáo viên",
+                content,
+                submission.ReviewedAt ?? DateTime.UtcNow,
+                CourseId: submission.CourseId,
+                CourseName: courseName,
+                PracticeKind: submission.Kind,
+                ExerciseId: submission.ExerciseId,
+                SubmissionId: submission.Id);
+
+            await _hubContext.Clients.User(submission.UserId).SendAsync("ReceiveStudentNotification", notification);
+        }
+        catch (Exception ex)
+        {
+            // Lỗi gửi thông báo không được làm hỏng việc lưu đánh giá
+            _logger.LogError(ex, "Gửi thông báo đánh giá bài tập thất bại. SubmissionId: {SubmissionId}", submission.Id);
+        }
     }
 
     // ════════════════════ Chấm / chốt bài ════════════════════

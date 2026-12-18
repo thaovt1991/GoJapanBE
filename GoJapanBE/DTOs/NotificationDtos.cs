@@ -17,4 +17,8 @@ public record StudentNotificationDto(
     DateTime Timestamp,
     bool? IsApproved = null,
     string? CourseId = null,
-    string? CourseName = null);
+    string? CourseName = null,
+    // Practice_Reviewed: mở đúng bài tập + kết quả bài nộp (listening | reading | grammar | kanji-exercise)
+    string? PracticeKind = null,
+    string? ExerciseId = null,
+    string? SubmissionId = null);
